@@ -84,6 +84,9 @@ export default function ReportPage() {
   const set = (patch: Partial<Settings>) => setS({ ...s, ...patch });
   const lines = filterLines(buildLines(config, rows), config, s.filters).filter((l) => s.statuses.includes(l.reg.status));
   const groups = groupLines(sortLines(lines, s.sortBy), config, s.groupBy);
+  // Summary columns per delegate type (e.g. Minister / Non-Minister), unless the report is grouped by type already.
+  const types = s.groupBy === "category" ? [] : groupLines(lines, config, "category");
+  const typeCells = (ls: Line[]) => { const m = new Map(groupLines(ls, config, "category").map((c) => [c.name, c])); return types.map((t) => m.get(t.name)); };
   const shown = cols.filter((c) => s.columns.includes(c.key)).sort((a, b) => s.columns.indexOf(a.key) - s.columns.indexOf(b.key));
   const choices = choiceFields(config);
   const groupLabel = s.groupBy === "category" ? "Category" : choices.find((c) => choiceKey(c) === s.groupBy)?.field.label ?? "Group";
@@ -187,20 +190,24 @@ export default function ReportPage() {
           <h2 className="mb-2 text-base font-bold">Summary by {groupLabel.toLowerCase()}</h2>
           <div className="overflow-x-auto print:overflow-visible"><table className="w-full border-collapse">
             <thead><tr className="border-b-2 border-slate-300 text-left text-xs uppercase tracking-wide text-slate-500">
-              <th className="py-2 pr-2">{groupLabel}</th><th className="px-2 py-2 text-right">People</th><th className="px-2 py-2 text-right">Registrations</th><th className="py-2 pl-2 text-right">Amount</th>
+              <th className="py-2 pr-2">{groupLabel}</th>
+              {types.length > 0 ? types.map((t) => <th key={t.name} className="px-2 py-2 text-right">{t.name}</th>) : <th className="px-2 py-2 text-right">Registrations</th>}
+              <th className="px-2 py-2 text-right">{types.length ? "Total" : "People"}</th><th className="py-2 pl-2 text-right">Amount</th>
             </tr></thead>
             <tbody>
               {groups.map((g) => (
-                <tr key={g.name} className="border-b border-slate-100">
-                  <td className="py-2 pr-2 font-medium">{g.name}</td><td className="px-2 py-2 text-right">{g.people}</td><td className="px-2 py-2 text-right">{g.registrations}</td><td className="py-2 pl-2 text-right">{money(cur, g.amount)}</td>
+                <tr key={g.name} className="border-b border-slate-100 align-top">
+                  <td className="py-2 pr-2 font-medium">{g.name}</td>
+                  {types.length > 0 ? typeCells(g.lines).map((c, i) => <TypeCell key={types[i].name} c={c} cur={cur} />) : <td className="px-2 py-2 text-right">{g.registrations}</td>}
+                  <td className="px-2 py-2 text-right">{g.people}</td><td className="py-2 pl-2 text-right">{money(cur, g.amount)}</td>
                 </tr>
               ))}
-              {!groups.length && <tr><td colSpan={4} className="py-4 text-center text-slate-500">No registrations match these settings.</td></tr>}
+              {!groups.length && <tr><td colSpan={types.length + 3} className="py-4 text-center text-slate-500">No registrations match these settings.</td></tr>}
               {/* Totals are a normal last row, not <tfoot>: browsers repeat a <tfoot> at the bottom of every printed page. */}
-              <tr className="border-t-2 border-slate-300 font-extrabold">
+              <tr className="border-t-2 border-slate-300 align-top font-extrabold">
                 <td className="py-2 pr-2">Total</td>
+                {types.length > 0 ? types.map((t) => <TypeCell key={t.name} c={t} cur={cur} />) : <td className="px-2 py-2 text-right">{new Set(lines.map((l) => l.reg.id)).size}</td>}
                 <td className="px-2 py-2 text-right">{groups.reduce((t, g) => t + g.people, 0)}</td>
-                <td className="px-2 py-2 text-right">{new Set(lines.map((l) => l.reg.id)).size}</td>
                 <td className="py-2 pl-2 text-right">{money(cur, sumAmount(lines))}</td>
               </tr>
             </tbody>
@@ -240,5 +247,15 @@ export default function ReportPage() {
         ))}
       </article>
     </main>
+  );
+}
+
+// One delegate type in a summary row: how many people, with what they paid underneath.
+function TypeCell({ c, cur }: { c?: { people: number; amount: number }; cur: string }) {
+  return (
+    <td className="px-2 py-2 text-right">
+      {c ? c.people : 0}
+      <span className="block text-xs font-normal text-slate-500">{money(cur, c?.amount ?? 0)}</span>
+    </td>
   );
 }
