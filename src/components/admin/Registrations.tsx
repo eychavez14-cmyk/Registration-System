@@ -54,6 +54,9 @@ export function Registrations({ event }: { event: EventRow }) {
   const [status, setStatus] = useState<"" | Status | "edit" | "dup">("");
   const [filters, setFilters] = useState<Record<string, string>>({}); // dropdown question filters
   const [open, setOpen] = useState<Registration | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [notice, setNotice] = useState<{ id: string; text: string } | null>(null); // shown in the details of a just-added registration
+  const isAdmin = useRole() === "admin";
 
   const reload = () => loadAll(event.id).then(setRows, (e) => setError(e.message));
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -127,6 +130,7 @@ export function Registrations({ event }: { event: EventRow }) {
           <option value="dup">Possible duplicates</option>
         </select>
         <button className={btn} onClick={reload}>Refresh</button>
+        {isAdmin && <button type="button" onClick={() => setAdding(true)} className="rounded-lg border border-blue-600 px-3 py-1.5 text-sm font-bold text-blue-700 hover:bg-blue-50">+ Add registration</button>}
         <Link href={`/admin/events/${event.id}/report`} className="ml-auto rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-bold text-white hover:bg-blue-700">📊 Create report</Link>
       </div>
 
@@ -178,16 +182,22 @@ export function Registrations({ event }: { event: EventRow }) {
         </table>
       </div>
 
+      {adding && (
+        <AddDialog event={event} onClose={() => setAdding(false)}
+          onAdded={(r, msg) => { setRows((all) => [r, ...all!]); setAdding(false); setNotice({ id: r.id, text: msg }); setOpen(r); }} />
+      )}
+
       {open && (
         <Detail
           key={open.id}
+          notice={notice?.id === open.id ? notice.text : ""}
           reg={open}
           event={event}
           matches={dups.get(open.id) ?? []}
           clearedRegs={rows.filter((r) => open.dup_cleared?.includes(r.id))}
           onOpen={setOpen}
           onUpdated={(regs) => { setRows((all) => all!.map((x) => regs.find((r) => r.id === x.id) ?? x)); setOpen(regs.find((r) => r.id === open.id) ?? open); }}
-          onClose={() => setOpen(null)}
+          onClose={() => { setOpen(null); setNotice(null); }}
           onSaved={(r) => { setRows((all) => (r ? all!.map((x) => (x.id === r.id ? r : x)) : all!.filter((x) => x.id !== open.id))); setOpen(r); }}
         />
       )}
@@ -196,17 +206,17 @@ export function Registrations({ event }: { event: EventRow }) {
 }
 
 type DetailProps = {
-  reg: Registration; event: EventRow; matches: Match[]; clearedRegs: Registration[];
+  reg: Registration; event: EventRow; notice?: string; matches: Match[]; clearedRegs: Registration[];
   onOpen: (r: Registration) => void; onUpdated: (regs: Registration[]) => void; onClose: () => void; onSaved: (r: Registration | null) => void;
 };
-function Detail({ reg, event, matches, clearedRegs, onOpen, onUpdated, onClose, onSaved }: DetailProps) {
+function Detail({ reg, event, notice, matches, clearedRegs, onOpen, onUpdated, onClose, onSaved }: DetailProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [note, setNote] = useState(reg.admin_note ?? "");
   const [receipt, setReceipt] = useState<string | null>(null);
   const [newReceipt, setNewReceipt] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [info, setInfo] = useState("");
+  const [info, setInfo] = useState(notice ?? "");
   const [editing, setEditing] = useState(false);
   const [confirmAnyway, setConfirmAnyway] = useState(false); // Confirm was pressed on a registration with a strong duplicate sign
   const strong = matches.filter((m) => m.kind !== "contact"); // same delegate name or same receipt: ask before confirming
@@ -300,7 +310,7 @@ function Detail({ reg, event, matches, clearedRegs, onOpen, onUpdated, onClose, 
         </div>
 
         {editing ? (
-          <AdminEdit reg={reg} config={config} onCancel={() => setEditing(false)} onSaved={(r) => { onSaved(r); setEditing(false); setInfo("Changes saved."); ref.current?.firstElementChild?.scrollTo({ top: 0 }); }} />
+          <AdminEdit reg={reg} eventId={event.id} config={config} onCancel={() => setEditing(false)} onSaved={(r) => { onSaved(r); setEditing(false); setInfo("Changes saved."); ref.current?.firstElementChild?.scrollTo({ top: 0 }); }} />
         ) : (<>
         {info && <p role="status" className="mt-3 rounded-lg bg-green-50 p-2 text-sm text-green-800">{info}</p>}
         {matches.length > 0 && (
@@ -482,17 +492,38 @@ function Detail({ reg, event, matches, clearedRegs, onOpen, onUpdated, onClose, 
 }
 
 // Admin-only: change a registration's answers, delegates, quantities and amount. The server re-validates everything.
-function AdminEdit({ reg, config, onSaved, onCancel }: { reg: Registration; config: EventConfig; onSaved: (r: Registration) => void; onCancel: () => void }) {
+// Admin adds a registration (from the dashboard): the same form as editing, plus status and an optional email.
+function AddDialog({ event, onClose, onAdded }: { event: EventRow; onClose: () => void; onAdded: (r: Registration, notice: string) => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  return (
+    <dialog ref={ref} onClose={onClose} className="m-auto w-[min(640px,calc(100vw-2rem))] rounded-2xl p-0 backdrop:bg-black/40">
+      <div className="max-h-[85vh] overflow-y-auto px-5 pb-5 sm:px-6 sm:pb-6">
+        <div className="sticky top-0 z-10 -mx-5 flex items-center gap-2 border-b border-slate-200 bg-white/95 px-5 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+          <h2 className="text-lg font-bold">Add registration</h2>
+          <button onClick={() => ref.current?.close()} aria-label="Close" className="ml-auto flex h-9 w-9 items-center justify-center rounded-full text-2xl leading-none text-slate-500 hover:bg-slate-100 hover:text-slate-900">×</button>
+        </div>
+        <p className="mt-3 text-xs text-slate-500">For walk-ins or registrations taken by hand. It works even when the public form is closed, and no receipt is needed.</p>
+        <AdminEdit eventId={event.id} config={event.config} onCancel={() => ref.current?.close()} onSaved={onAdded} />
+      </div>
+    </dialog>
+  );
+}
+
+// Admin-only: change a registration's answers, delegates, quantities and amount, or add a new one (no reg). The server re-validates everything.
+function AdminEdit({ reg, eventId, config, onSaved, onCancel }: { reg?: Registration; eventId: string; config: EventConfig; onSaved: (r: Registration, notice: string) => void; onCancel: () => void }) {
   const cur = config.fees.currency;
-  const [answers, setAnswers] = useState<Answers>(reg.answers);
-  const [qty, setQty] = useState<Record<string, number>>(reg.fees ?? {});
+  const [answers, setAnswers] = useState<Answers>(reg?.answers ?? {});
+  const [qty, setQty] = useState<Record<string, number>>(reg?.fees ?? {});
+  const [status, setStatus] = useState<"confirmed" | "pending">("confirmed"); // new registrations only
+  const [notify, setNotify] = useState(config.emails.enabled);
   // Delegate details keyed "itemId:n" like the registration form, so changing one quantity keeps everyone else's details.
   const [att, setAtt] = useState<Record<string, Answers>>(() => {
     const seen: Record<string, number> = {};
-    return Object.fromEntries((reg.attendees ?? []).map((a) => [`${a.item}:${(seen[a.item] = (seen[a.item] ?? 0) + 1)}`, a.answers]));
+    return Object.fromEntries((reg?.attendees ?? []).map((a) => [`${a.item}:${(seen[a.item] = (seen[a.item] ?? 0) + 1)}`, a.answers]));
   });
   // null = follow the prices; a string = an amount the admin typed (discount, partial payment...).
-  const [amount, setAmount] = useState<string | null>(() => (validateSubmission(config, reg.answers, reg.fees).total === Number(reg.total) ? null : String(reg.total)));
+  const [amount, setAmount] = useState<string | null>(() => (!reg || validateSubmission(config, reg.answers, reg.fees).total === Number(reg.total) ? null : String(reg.total)));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -502,6 +533,7 @@ function AdminEdit({ reg, config, onSaved, onCancel }: { reg: Registration; conf
   const v = validateSubmission(config, answers, qty, attendees);
   const shown = shownIds(config, answers);
   const vis = visibleAnswers(config, answers);
+  const shownErrors = Object.fromEntries(Object.entries(errors).filter(([k]) => k in v.errors)); // an error goes away once its field is fixed
 
   async function submit() {
     setErrors(v.errors);
@@ -509,11 +541,14 @@ function AdminEdit({ reg, config, onSaved, onCancel }: { reg: Registration; conf
     if (amount !== null && !(Number(amount) >= 0)) return setError("Amount must be 0 or more.");
     setBusy(true);
     setError("");
-    const res = await authFetch("/api/change", { method: "POST", body: JSON.stringify({ registrationId: reg.id, action: "set", answers, fees: qty, attendees, total: amount === null ? null : Number(amount) }) }).catch(() => null);
+    const total = amount === null ? null : Number(amount);
+    const body = reg ? { registrationId: reg.id, action: "set", answers, fees: qty, attendees, total } : { eventId, action: "create", answers, fees: qty, attendees, total, status, notify };
+    const res = await authFetch("/api/change", { method: "POST", body: JSON.stringify(body) }).catch(() => null);
     const out = res ? await res.json() : { error: "Network error" };
     setBusy(false);
     if (!res?.ok) { setErrors(out.errors ?? {}); return setError(out.error); }
-    onSaved(out.registration as Registration);
+    const r = out.registration as Registration;
+    onSaved(r, reg ? "Changes saved." : `Added ${r.ref_code}.${out.emailedTo ? ` Emailed to ${out.emailedTo}.` : out.emailError ? ` No email sent: ${out.emailError}.` : ""}`);
   }
 
   const heading = "text-xs font-bold uppercase tracking-wide text-slate-500";
@@ -524,7 +559,7 @@ function AdminEdit({ reg, config, onSaved, onCancel }: { reg: Registration; conf
           <legend className={`${heading} mb-2`}>{s.title}</legend>
           <div className="grid gap-3 sm:grid-cols-2">
             {s.fields.filter((f) => shown.has(f.id)).map((f) => (
-              <FieldInput key={f.id} field={f} name={`admin-${f.id}`} value={answers[f.id]} error={errors[f.id]} onChange={(val) => setAnswers((a) => ({ ...a, [f.id]: val }))} />
+              <FieldInput key={f.id} field={f} name={`admin-${f.id}`} value={answers[f.id]} error={shownErrors[f.id]} onChange={(val) => setAnswers((a) => ({ ...a, [f.id]: val }))} />
             ))}
           </div>
         </fieldset>
@@ -542,7 +577,7 @@ function AdminEdit({ reg, config, onSaved, onCancel }: { reg: Registration; conf
               </span>
             </label>
           ))}
-          {errors.fees && <p className="text-xs text-red-600">{errors.fees}</p>}
+          {shownErrors.fees && <p className="text-xs text-red-600">{shownErrors.fees}</p>}
         </div>
         <label className="mt-3 block w-40 text-sm">
           <span className="mb-1 block font-medium">Amount ({cur})</span>
@@ -565,7 +600,7 @@ function AdminEdit({ reg, config, onSaved, onCancel }: { reg: Registration; conf
                   <p className="mb-2 text-sm font-bold">{item.label} #{n}</p>
                   <div className="grid gap-3 sm:grid-cols-2">
                     {config.attendees.fields.filter((f) => isShown(config, f, vis)).map((f) => (
-                      <FieldInput key={f.id} field={f} name={`admin-att-${i}-${f.id}`} value={att[key]?.[f.id]} error={errors[`att:${i}:${f.id}`]}
+                      <FieldInput key={f.id} field={f} name={`admin-att-${i}-${f.id}`} value={att[key]?.[f.id]} error={shownErrors[`att:${i}:${f.id}`]}
                         onChange={(val) => setAtt((a) => ({ ...a, [key]: { ...a[key], [f.id]: val } }))} />
                     ))}
                   </div>
@@ -576,9 +611,23 @@ function AdminEdit({ reg, config, onSaved, onCancel }: { reg: Registration; conf
         </fieldset>
       )}
 
-      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {!reg && (
+        <fieldset className="space-y-2 text-sm">
+          <legend className={`${heading} mb-2`}>Status</legend>
+          <div className="flex gap-4">
+            {(["confirmed", "pending"] as const).map((st) => (
+              <label key={st} className="flex items-center gap-2"><input type="radio" name="add-status" checked={status === st} onChange={() => setStatus(st)} className="h-4 w-4 accent-blue-600" />{st === "confirmed" ? "Confirmed (paid)" : "Pending"}</label>
+            ))}
+          </div>
+          {config.emails.enabled && (
+            <label className="flex items-center gap-2"><input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} className="h-4 w-4 accent-blue-600" />Email the registrant their registration number and QR code (if an email address is given)</label>
+          )}
+        </fieldset>
+      )}
+
+      {error && !(error.startsWith("Please fix") && !Object.keys(shownErrors).length) && <p role="alert" className="text-sm text-red-600">{error}</p>}
       <div className="flex gap-2">
-        <button type="button" disabled={busy} onClick={submit} className="flex-1 rounded-lg bg-blue-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">{busy ? "Saving…" : "Save changes"}</button>
+        <button type="button" disabled={busy} onClick={submit} className="flex-1 rounded-lg bg-blue-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">{busy ? "Saving…" : reg ? "Save changes" : "Add registration"}</button>
         <button type="button" disabled={busy} onClick={onCancel} className={btn}>Cancel</button>
       </div>
     </div>
