@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createHash } from "node:crypto";
 
 // A receipt path sent by a browser is only trusted if it's a file we issued for this event,
 // it was really uploaded, and no other registration already uses it.
@@ -12,3 +13,6 @@ export async function checkReceipt(db: SupabaseClient, eventId: string, path: st
   if (count) return "This receipt was already used, please upload it again";
   return null;
 }
+
+// Fingerprint of a receipt file: identical files give the same value, any other file a different one.
+export const receiptHash = async (file: Blob) => createHash("sha256").update(Buffer.from(await file.arrayBuffer())).digest("hex");

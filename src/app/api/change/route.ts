@@ -3,6 +3,7 @@ import { getStaff } from "@/lib/staffServer";
 import { withDefaults } from "@/lib/defaults";
 import { validateSubmission } from "@/lib/validate";
 import type { Registration } from "@/lib/types";
+import { receiptHash } from "@/lib/receipts";
 
 // Staff (admins and moderators) approve or reject a registrant's pending edit; admins can also edit a registration directly ("set").
 // Runs server-side because the browser may not write answers directly (only status/note/check-in).
@@ -34,8 +35,10 @@ export async function POST(req: Request) {
   if (action !== "approve" && action !== "reject") return Response.json({ error: "Unknown action" }, { status: 400 });
 
   const newReceipt = reg.pending_change.receipt_path;
+  // A replacement receipt gets its own fingerprint (null if the download fails), for the duplicate-receipt check.
+  const newFile = action === "approve" && newReceipt ? (await db.storage.from("receipts").download(newReceipt)).data : null;
   const patch = action === "approve"
-    ? { answers: reg.pending_change.answers, attendees: reg.pending_change.attendees, pending_change: null, ...(newReceipt && { receipt_path: newReceipt }) }
+    ? { answers: reg.pending_change.answers, attendees: reg.pending_change.attendees, pending_change: null, ...(newReceipt && { receipt_path: newReceipt, receipt_hash: newFile ? await receiptHash(newFile) : null }) }
     : { pending_change: null };
   const { data, error } = await db.from("registrations").update(patch).eq("id", reg.id).select("*").single();
   if (error) return Response.json({ error: error.message }, { status: 500 });

@@ -3,7 +3,7 @@ import { makeRefCode, validateSubmission } from "@/lib/validate";
 import type { EventRow } from "@/lib/types";
 import { withDefaults } from "@/lib/defaults";
 import { notifyRegistrant } from "@/lib/mailer";
-import { checkReceipt } from "@/lib/receipts";
+import { checkReceipt, receiptHash } from "@/lib/receipts";
 
 // shortcut: no rate limiting or captcha; add Vercel Firewall rules or Turnstile if spam shows up.
 export async function POST(req: Request) {
@@ -28,18 +28,19 @@ export async function POST(req: Request) {
   }
   if (needsProof && !receipt) return Response.json({ error: "Please upload your proof of payment" }, { status: 400 });
 
+  // One download serves both the duplicate-receipt fingerprint and the email attachment (best effort: null if it fails).
+  const file = receipt ? (await db.storage.from("receipts").download(receipt)).data : null;
+  const receipt_hash = file ? await receiptHash(file) : null;
+
   for (let attempt = 0; attempt < 5; attempt++) {
     const ref_code = makeRefCode();
     const { error } = await db.from("registrations").insert({
-      event_id: event.id, ref_code, answers: v.answers, fees: v.fees, attendees: v.attendees, total: v.total, receipt_path: receipt,
+      event_id: event.id, ref_code, answers: v.answers, fees: v.fees, attendees: v.attendees, total: v.total, receipt_path: receipt, receipt_hash,
     });
     if (!error) {
-      // Attach the uploaded receipt so the registrant has a copy (best effort: no attachment if the download fails).
+      // Attach the uploaded receipt so the registrant has a copy.
       const attachments = [];
-      if (receipt) {
-        const { data: file } = await db.storage.from("receipts").download(receipt);
-        if (file) attachments.push({ filename: `receipt-${ref_code}.${receipt.split(".").pop()}`, content: Buffer.from(await file.arrayBuffer()), contentType: file.type });
-      }
+      if (receipt && file) attachments.push({ filename: `receipt-${ref_code}.${receipt.split(".").pop()}`, content: Buffer.from(await file.arrayBuffer()), contentType: file.type });
       // Awaited so serverless hosts don't cut it off; notifyRegistrant never throws.
       const email = await notifyRegistrant("received", { ...event, config }, { ref_code, answers: v.answers, fees: v.fees, attendees: v.attendees, total: v.total, admin_note: null }, new URL(req.url).origin, attachments);
       return Response.json({ ref_code, total: v.total, emailedTo: email.sent ? email.to : null });

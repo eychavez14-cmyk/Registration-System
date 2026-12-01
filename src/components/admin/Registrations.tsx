@@ -13,6 +13,7 @@ import { useRole } from "./AdminGate";
 import Link from "next/link";
 import { buildLines, choiceFields, choiceKey, filterLines, registrantName } from "@/lib/report";
 import { Analytics } from "./Analytics";
+import { findDuplicates, type Match } from "@/lib/duplicates";
 import { btn, ConfirmButton, input } from "./ui";
 
 const PAGE = 1000; // Supabase returns at most 1000 rows per request
@@ -33,12 +34,19 @@ const display = (v: unknown) => (typeof v === "boolean" ? (v ? "Yes" : "No") : v
 const checkinCount = (r: Registration) => Object.keys(r.checkin ?? {}).length;
 const checkinText = (r: Registration) => (checkinCount(r) ? `${checkinCount(r)}/${Math.max(1, r.attendees?.length ?? 0)}` : "");
 
+// List tag for a registration with possible duplicates (same receipt is the strongest sign, so it gets its own wording).
+function DupTag({ matches }: { matches?: Match[] }) {
+  if (!matches?.length) return null;
+  const receipt = matches[0].kind === "receipt";
+  return <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${receipt ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>⚠️ {receipt ? "Same receipt" : "Possible duplicate"}</span>;
+}
+
 export function Registrations({ event }: { event: EventRow }) {
   const { config } = event;
   const [rows, setRows] = useState<Registration[] | null>(null);
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
-  const [status, setStatus] = useState<"" | Status | "edit">("");
+  const [status, setStatus] = useState<"" | Status | "edit" | "dup">("");
   const [filters, setFilters] = useState<Record<string, string>>({}); // dropdown question filters
   const [open, setOpen] = useState<Registration | null>(null);
 
@@ -49,15 +57,18 @@ export function Registrations({ event }: { event: EventRow }) {
   const choices = useMemo(() => choiceFields(config), [config]);
   // Statistics and the table both come from the filtered "lines" (one per person), so they always match.
   const lines = useMemo(() => filterLines(buildLines(config, rows ?? []), config, filters), [config, rows, filters]);
+  const dups = useMemo(() => findDuplicates(config, rows ?? []), [config, rows]);
 
   const filtered = useMemo(() => {
     const ids = new Set(lines.map((l) => l.reg.id));
     const needle = q.trim().toLowerCase();
     const text = (r: Registration) => [r.ref_code, ...Object.values(r.answers), ...(r.attendees ?? []).flatMap((a) => Object.values(a.answers))].join(" ").toLowerCase();
-    return (rows ?? []).filter((r) => ids.has(r.id) && (!status || (status === "edit" ? !!r.pending_change : r.status === status)) && (!needle || text(r).includes(needle)));
-  }, [rows, lines, q, status]);
+    const byStatus = (r: Registration) => !status || (status === "edit" ? !!r.pending_change : status === "dup" ? dups.has(r.id) : r.status === status);
+    return (rows ?? []).filter((r) => ids.has(r.id) && byStatus(r) && (!needle || text(r).includes(needle)));
+  }, [rows, lines, q, status, dups]);
 
   const edits = (rows ?? []).filter((r) => r.pending_change).length;
+  const sameReceipt = [...dups.values()].filter((m) => m[0].kind === "receipt").length;
 
   const cur = config.fees.currency;
   const filtering = Object.values(filters).some(Boolean);
@@ -88,16 +99,26 @@ export function Registrations({ event }: { event: EventRow }) {
         <h2 className="text-lg font-bold">Registrations</h2>
         <p className="text-xs text-slate-500">Search and the status filter change this list only; the numbers above follow the dashboard filters.</p>
       </div>
-      {edits > 0 && <button type="button" onClick={() => setStatus("edit")} className="self-start rounded-full border border-purple-200 bg-purple-50 px-3 py-1 text-sm font-semibold text-purple-800">✏️ {edits} edit request{edits > 1 ? "s" : ""} waiting</button>}
+      {(edits > 0 || dups.size > 0) && (
+        <div className="flex flex-wrap gap-2">
+          {edits > 0 && <button type="button" onClick={() => setStatus("edit")} className="rounded-full border border-purple-200 bg-purple-50 px-3 py-1 text-sm font-semibold text-purple-800">✏️ {edits} edit request{edits > 1 ? "s" : ""} waiting</button>}
+          {dups.size > 0 && (
+            <button type="button" onClick={() => setStatus("dup")} className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-900">
+              ⚠️ {dups.size} possible duplicate{dups.size > 1 ? "s" : ""}{sameReceipt > 0 && ` (${sameReceipt} share a receipt)`}
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, church, code…" aria-label="Search registrations" className={`${input} min-w-0 flex-1 basis-48 sm:max-w-xs`} />
-        <select value={status} onChange={(e) => setStatus(e.target.value as Status | "edit" | "")} aria-label="Filter by status" className={`${input} max-w-44`}>
+        <select value={status} onChange={(e) => setStatus(e.target.value as typeof status)} aria-label="Filter by status" className={`${input} max-w-44`}>
           <option value="">All statuses</option>
           <option value="pending">Pending</option>
           <option value="confirmed">Confirmed</option>
           <option value="rejected">Rejected</option>
           <option value="edit">Edit requested</option>
+          <option value="dup">Possible duplicates</option>
         </select>
         <button className={btn} onClick={reload}>Refresh</button>
         <Link href={`/admin/events/${event.id}/report`} className="ml-auto rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-bold text-white hover:bg-blue-700">📊 Create report</Link>
@@ -112,6 +133,7 @@ export function Registrations({ event }: { event: EventRow }) {
                 <span className="font-mono font-bold">{r.ref_code}</span>
                 <span className={`rounded-full px-2 py-0.5 text-xs font-bold uppercase ${STATUS_STYLE[r.status]}`}>{r.status}</span>
                 {r.pending_change && <span className="rounded-full bg-purple-100 px-2 py-0.5 text-xs font-bold text-purple-800">✏️ edit</span>}
+                <DupTag matches={dups.get(r.id)} />
                 <span className="ml-auto font-semibold">{money(cur, Number(r.total))}</span>
               </div>
               <p className="mt-1 break-words font-medium">{registrantName(config, r.answers)}</p>
@@ -135,7 +157,7 @@ export function Registrations({ event }: { event: EventRow }) {
               <tr key={r.id} onClick={() => setOpen(r)} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50">
                 <td className="p-3 whitespace-nowrap text-slate-500">{new Date(r.created_at).toLocaleString()}</td>
                 <td className="p-3 font-mono"><button className="hover:underline">{r.ref_code}</button></td>
-                <td className="p-3">{registrantName(config, r.answers)}</td>
+                <td className="p-3">{registrantName(config, r.answers)}{dups.has(r.id) && <span className="ml-2 inline-block"><DupTag matches={dups.get(r.id)} /></span>}</td>
                 <td className="p-3 text-right">{money(cur, Number(r.total))}</td>
                 <td className="p-3">{r.receipt_path ? "📎" : "—"}</td>
                 <td className={`p-3 whitespace-nowrap ${checkinCount(r) ? "font-semibold text-green-700" : "text-slate-400"}`}>{checkinCount(r) ? `✓ ${checkinText(r)}` : "—"}</td>
@@ -155,6 +177,8 @@ export function Registrations({ event }: { event: EventRow }) {
           key={open.id}
           reg={open}
           event={event}
+          matches={dups.get(open.id) ?? []}
+          onOpen={setOpen}
           onClose={() => setOpen(null)}
           onSaved={(r) => { setRows((all) => (r ? all!.map((x) => (x.id === r.id ? r : x)) : all!.filter((x) => x.id !== open.id))); setOpen(r); }}
         />
@@ -163,7 +187,7 @@ export function Registrations({ event }: { event: EventRow }) {
   );
 }
 
-function Detail({ reg, event, onClose, onSaved }: { reg: Registration; event: EventRow; onClose: () => void; onSaved: (r: Registration | null) => void }) {
+function Detail({ reg, event, matches, onOpen, onClose, onSaved }: { reg: Registration; event: EventRow; matches: Match[]; onOpen: (r: Registration) => void; onClose: () => void; onSaved: (r: Registration | null) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [note, setNote] = useState(reg.admin_note ?? "");
   const [receipt, setReceipt] = useState<string | null>(null);
@@ -172,6 +196,8 @@ function Detail({ reg, event, onClose, onSaved }: { reg: Registration; event: Ev
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [editing, setEditing] = useState(false);
+  const [confirmAnyway, setConfirmAnyway] = useState(false); // Confirm was pressed on a registration whose receipt is also used elsewhere
+  const sharedReceipt = matches.find((m) => m.kind === "receipt");
   const { config } = event;
   const isAdmin = useRole() === "admin";
   const [emailIt, setEmailIt] = useState(config.emails.enabled && !!registrantEmail(config, reg.answers));
@@ -252,6 +278,22 @@ function Detail({ reg, event, onClose, onSaved }: { reg: Registration; event: Ev
           <AdminEdit reg={reg} config={config} onCancel={() => setEditing(false)} onSaved={(r) => { onSaved(r); setEditing(false); setInfo("Changes saved."); ref.current?.firstElementChild?.scrollTo({ top: 0 }); }} />
         ) : (<>
         {info && <p role="status" className="mt-3 rounded-lg bg-green-50 p-2 text-sm text-green-800">{info}</p>}
+        {matches.length > 0 && (
+          <div className={`mt-3 rounded-xl border p-3 text-sm ${sharedReceipt ? "border-red-200 bg-red-50 text-red-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
+            <p className="font-bold">⚠️ Possible duplicate: please check before confirming</p>
+            <ul className="mt-1 space-y-1">
+              {matches.map((m) => (
+                <li key={m.label}>
+                  {m.label}:{" "}
+                  {m.others.map((o, i) => (
+                    <span key={o.id}>{i > 0 && ", "}<button type="button" onClick={() => onOpen(o)} className="font-mono font-semibold underline">{o.ref_code}</button> <span className="text-xs">({o.status})</span></span>
+                  ))}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 text-xs opacity-80">Tap a code to open that registration. This is only a warning: it can be fine (e.g. one payment for two groups).</p>
+          </div>
+        )}
         {config.sections.map((s) => (
           <div key={s.id} className="mt-4">
             <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">{s.title}</h3>
@@ -373,9 +415,18 @@ function Detail({ reg, event, onClose, onSaved }: { reg: Registration; event: Ev
           {registrantEmail(config, reg.answers) ? `Email the registrant (${registrantEmail(config, reg.answers)}) when I confirm or reject` : "No email address on this registration"}
         </label>
         {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+        {confirmAnyway && sharedReceipt && reg.status !== "confirmed" && (
+          <div role="alertdialog" aria-label="Receipt used on another registration" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+            <p>This receipt is the same file as {sharedReceipt.others.map((o) => `${o.ref_code} (${o.status})`).join(", ")}. Confirm anyway?</p>
+            <div className="mt-2 flex gap-2">
+              <button type="button" disabled={busy} onClick={() => { setConfirmAnyway(false); save({ status: "confirmed", admin_note: note || null }); }} className="rounded-md bg-green-600 px-3 py-1 font-bold text-white disabled:opacity-50">Yes, confirm</button>
+              <button type="button" autoFocus onClick={() => setConfirmAnyway(false)} className={btn}>Cancel</button>
+            </div>
+          </div>
+        )}
         <div className="mt-4 flex flex-wrap gap-2">
           {/* The current status's button is greyed out so it can't be sent (or emailed) twice. */}
-          <button disabled={busy || reg.status === "confirmed"} onClick={() => save({ status: "confirmed", admin_note: note || null })} className="rounded-lg bg-green-600 px-3 py-1.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">{reg.status === "confirmed" ? "✓ Confirmed" : "Confirm"}</button>
+          <button disabled={busy || reg.status === "confirmed"} onClick={() => (sharedReceipt && !confirmAnyway ? setConfirmAnyway(true) : save({ status: "confirmed", admin_note: note || null }))} className="rounded-lg bg-green-600 px-3 py-1.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">{reg.status === "confirmed" ? "✓ Confirmed" : "Confirm"}</button>
           <button disabled={busy || reg.status === "rejected"} onClick={() => save({ status: "rejected", admin_note: note || null })} className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">{reg.status === "rejected" ? "✓ Rejected" : "Reject"}</button>
           <button disabled={busy || reg.status === "pending"} onClick={() => save({ status: "pending", admin_note: note || null })} className={`${btn} disabled:cursor-not-allowed disabled:opacity-40`}>{reg.status === "pending" ? "✓ Pending" : "Mark pending"}</button>
           <button disabled={busy} onClick={() => save({ admin_note: note || null })} className={btn}>Save note</button>

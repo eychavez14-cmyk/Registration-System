@@ -87,6 +87,7 @@ export type Registration = {
   checkin: Record<string, string>; // delegate index (or "main") -> check-in time
   total: number;
   receipt_path: string | null;
+  receipt_hash?: string | null; // SHA-256 of the receipt file (set by the server), to spot the same file on two registrations
   status: Status;
   admin_note: string | null;
   created_at: string;
