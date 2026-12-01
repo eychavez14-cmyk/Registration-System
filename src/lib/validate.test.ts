@@ -1,7 +1,7 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { validateSubmission, makeRefCode } from "./validate.ts";
+import { adminConfig, validateSubmission, makeRefCode } from "./validate.ts";
 import { defaultConfig } from "./defaults.ts";
 
 const cfg = defaultConfig();
@@ -56,4 +56,14 @@ test("no delegate boxes when turned off or no fees", () => {
 
 test("ref codes are unambiguous", () => {
   assert.match(makeRefCode(), /^REG-[A-HJKMNP-Z2-9]{6}$/);
+});
+
+test("admin entries: mobile and email optional, but checked when filled", () => {
+  const cfg = defaultConfig();
+  const base = { church: "UPC", pastor: "Rev", first_name: "Ana", last_name: "Cruz" };
+  const fees = { [cfg.fees.items[0].id]: 1 };
+  const att = [{ full_name: "Ana Cruz" }];
+  assert.ok(validateSubmission(cfg, base, fees, att).errors.mobile); // public form: required
+  assert.equal(validateSubmission(adminConfig(cfg), base, fees, att).errors.mobile, undefined);
+  assert.ok(validateSubmission(adminConfig(cfg), { ...base, mobile: "N/A" }, fees, att).errors.mobile);
 });

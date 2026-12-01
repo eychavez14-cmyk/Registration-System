@@ -87,3 +87,10 @@ export function makeRefCode() {
 
 export const money = (currency: string, n: number) =>
   currency + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// Admins adding or editing a registration by hand may not have a mobile number or email (walk-ins), so those become
+// optional there. Anything typed must still be valid. The public form keeps the event's own settings.
+export const adminConfig = (config: EventConfig): EventConfig => ({
+  ...config,
+  sections: config.sections.map((s) => ({ ...s, fields: s.fields.map((f) => (f.type === "email" || f.type === "tel" ? { ...f, required: false } : f)) })),
+});

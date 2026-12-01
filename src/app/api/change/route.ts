@@ -1,7 +1,7 @@
 import { serviceDb } from "@/lib/supabase/server";
 import { getStaff } from "@/lib/staffServer";
 import { withDefaults } from "@/lib/defaults";
-import { makeRefCode, validateSubmission } from "@/lib/validate";
+import { adminConfig, makeRefCode, validateSubmission } from "@/lib/validate";
 import type { EventRow, Registration } from "@/lib/types";
 import { notifyRegistrant } from "@/lib/mailer";
 import { receiptHash } from "@/lib/receipts";
@@ -24,7 +24,7 @@ export async function POST(req: Request) {
     const { data: event } = await db.from("events").select("*").eq("id", body.eventId ?? "").maybeSingle<EventRow>();
     if (!event) return Response.json({ error: "Event not found" }, { status: 404 });
     const config = withDefaults(event.config);
-    const v = validateSubmission(config, body.answers, body.fees, body.attendees);
+    const v = validateSubmission(adminConfig(config), body.answers, body.fees, body.attendees);
     if (Object.keys(v.errors).length) return Response.json({ error: "Please fix the highlighted fields", errors: v.errors }, { status: 400 });
     const total = amountOf(v.total);
     if (!Number.isFinite(total) || total < 0) return Response.json({ error: "Amount must be 0 or more" }, { status: 400 });
@@ -60,7 +60,7 @@ export async function POST(req: Request) {
   if (action === "set") {
     if (staff.role !== "admin") return Response.json({ error: "Only admins can edit registrations" }, { status: 403 });
     const { data: event } = await db.from("events").select("config").eq("id", reg.event_id).single();
-    const v = validateSubmission(withDefaults(event?.config ?? {}), body.answers, body.fees, body.attendees);
+    const v = validateSubmission(adminConfig(withDefaults(event?.config ?? {})), body.answers, body.fees, body.attendees);
     if (Object.keys(v.errors).length) return Response.json({ error: "Please fix the highlighted fields", errors: v.errors }, { status: 400 });
     const total = amountOf(v.total);
     if (!Number.isFinite(total) || total < 0) return Response.json({ error: "Amount must be 0 or more" }, { status: 400 });

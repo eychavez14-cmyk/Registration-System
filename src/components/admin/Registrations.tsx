@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Answers, EventConfig, EventRow, Registration, Status } from "@/lib/types";
 import { authFetch, browserDb } from "@/lib/supabase/browser";
 import { diffChange } from "@/lib/edit";
-import { attendeeSlots, money, validateSubmission } from "@/lib/validate";
+import { adminConfig, attendeeSlots, money, validateSubmission } from "@/lib/validate";
 import { isShown, shownIds, visibleAnswers } from "@/lib/rules";
 import { FieldInput } from "@/components/RegistrationForm";
 import { STATUS_STYLE } from "@/components/StatusLookup";
@@ -511,7 +511,8 @@ function AddDialog({ event, onClose, onAdded }: { event: EventRow; onClose: () =
 }
 
 // Admin-only: change a registration's answers, delegates, quantities and amount, or add a new one (no reg). The server re-validates everything.
-function AdminEdit({ reg, eventId, config, onSaved, onCancel }: { reg?: Registration; eventId: string; config: EventConfig; onSaved: (r: Registration, notice: string) => void; onCancel: () => void }) {
+function AdminEdit({ reg, eventId, config: eventConfig, onSaved, onCancel }: { reg?: Registration; eventId: string; config: EventConfig; onSaved: (r: Registration, notice: string) => void; onCancel: () => void }) {
+  const config = useMemo(() => adminConfig(eventConfig), [eventConfig]); // mobile and email are optional here
   const cur = config.fees.currency;
   const [answers, setAnswers] = useState<Answers>(reg?.answers ?? {});
   const [qty, setQty] = useState<Record<string, number>>(reg?.fees ?? {});
