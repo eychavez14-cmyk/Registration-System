@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildLines, choiceFields, choiceKey, filterLines, groupLines, isCheckedIn, overTime, statusTotals, sumAmount } from "./report.ts";
+import { buildLines, choiceFields, choiceKey, filterLines, groupLines, isCheckedIn, overTime, sortLines, statusTotals, sumAmount } from "./report.ts";
 import { defaultConfig } from "./defaults.ts";
 import type { Registration } from "./types.ts";
 
@@ -74,4 +74,13 @@ test("groups by category or dropdown, in the event's order, with totals", () => 
   const ok = buildLines(cfg, regs).filter((l) => l.reg.status !== "rejected");
   assert.deepEqual(groupLines(ok, cfg, "category").map((g) => [g.name, g.people, g.amount]), [["Senior/PWD", 1, 600], ["Regular Delegate", 2, 1600]]);
   assert.deepEqual(groupLines(ok, cfg, "att:gender").map((g) => [g.name, g.people, g.registrations]), [["Male", 1, 1], ["Female", 2, 2]]);
+});
+
+test("report sort: name A–Z (any case), registration number, date both ways", () => {
+  const at = (r: Registration, created_at: string) => ({ ...r, created_at });
+  const lines = buildLines(cfg, [at(regs[1], "2026-11-02T10:00:00Z"), at(regs[0], "2026-11-03T10:00:00Z"), at(regs[2], "2026-11-01T10:00:00Z")]);
+  assert.deepEqual(sortLines(lines, "name").map((l) => l.person), ["Ben", "Carla", "Dan", "Lola"]);
+  assert.deepEqual(sortLines(lines, "ref").map((l) => l.reg.ref_code), ["REG-A", "REG-A", "REG-B", "REG-C"]);
+  assert.deepEqual(sortLines(lines, "date").map((l) => l.person), ["Dan", "Carla", "Lola", "Ben"]);
+  assert.deepEqual(sortLines(lines, "date-desc").map((l) => l.person), ["Lola", "Ben", "Carla", "Dan"]);
 });

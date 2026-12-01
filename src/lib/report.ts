@@ -138,3 +138,17 @@ export function overTime(lines: Line[]) {
 
 export const sumAmount = (lines: Line[], status?: Status) =>
   Math.round(lines.filter((l) => !status || l.reg.status === status).reduce((s, l) => s + l.amount, 0) * 100) / 100;
+
+// Order of people inside each report group. "date-desc" (newest first) is how registrations load, so it's the default.
+export type SortBy = "name" | "ref" | "date" | "date-desc";
+export function sortLines(lines: Line[], by: SortBy): Line[] {
+  const t = (l: Line) => new Date(l.reg.created_at).getTime() || 0;
+  const cmp: Record<SortBy, (a: Line, b: Line) => number> = {
+    name: (a, b) => a.person.localeCompare(b.person, undefined, { sensitivity: "base" }),
+    ref: (a, b) => a.reg.ref_code.localeCompare(b.reg.ref_code),
+    date: (a, b) => t(a) - t(b),
+    "date-desc": (a, b) => t(b) - t(a),
+  };
+  // Ties (same name, or delegates of one registration) keep their original order, so a group stays together.
+  return lines.map((l, i) => [l, i] as const).sort(([a, i], [b, j]) => (cmp[by] ?? cmp["date-desc"])(a, b) || i - j).map(([l]) => l);
+}

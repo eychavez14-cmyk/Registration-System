@@ -7,7 +7,7 @@ import { browserDb } from "@/lib/supabase/browser";
 import { withDefaults } from "@/lib/defaults";
 import { money } from "@/lib/validate";
 import { downloadCsv } from "@/lib/csv";
-import { buildLines, choiceFields, choiceKey, filterLines, groupLines, sumAmount, type Line } from "@/lib/report";
+import { buildLines, choiceFields, choiceKey, filterLines, groupLines, sortLines, sumAmount, type Line, type SortBy } from "@/lib/report";
 import type { EventRow, Registration, Status } from "@/lib/types";
 import { loadAll } from "@/components/admin/Registrations";
 import { btn, input, Panel, Text, Toggle } from "@/components/admin/ui";
@@ -20,6 +20,7 @@ type Settings = {
   filters: Record<string, string>;
   columns: string[];
   showPeople: boolean;
+  sortBy: SortBy; // order of people inside each group
 };
 
 type Col = { key: string; label: string; get: (l: Line) => string; num?: boolean };
@@ -42,7 +43,7 @@ export default function ReportPage() {
       const defaults: Settings = {
         title: `${ev.title} — Registration Report`, notes: "", statuses: ["confirmed"], groupBy: "category", filters: {},
         columns: ["ref", "person", ...ev.config.sections.flatMap((x) => x.fields).filter((f) => /church/i.test(f.label)).map((f) => `reg:${f.id}`), "amount", "status"],
-        showPeople: true,
+        showPeople: true, sortBy: "date-desc",
       };
       let saved: Partial<Settings> = {};
       try { saved = JSON.parse(localStorage.getItem(storageKey(id)) ?? "{}"); } catch { /* storage blocked: use defaults */ }
@@ -78,7 +79,7 @@ export default function ReportPage() {
 
   const set = (patch: Partial<Settings>) => setS({ ...s, ...patch });
   const lines = filterLines(buildLines(config, rows), config, s.filters).filter((l) => s.statuses.includes(l.reg.status));
-  const groups = groupLines(lines, config, s.groupBy);
+  const groups = groupLines(sortLines(lines, s.sortBy), config, s.groupBy);
   const shown = cols.filter((c) => s.columns.includes(c.key)).sort((a, b) => s.columns.indexOf(a.key) - s.columns.indexOf(b.key));
   const choices = choiceFields(config);
   const groupLabel = s.groupBy === "category" ? "Category" : choices.find((c) => choiceKey(c) === s.groupBy)?.field.label ?? "Group";
@@ -128,6 +129,17 @@ export default function ReportPage() {
           </label>
           <Toggle label="List the people in each group" checked={s.showPeople} onChange={(showPeople) => set({ showPeople })} />
           {s.showPeople && (
+            <label className="block text-sm">
+              <span className="mb-1 block font-medium text-slate-700">Sort people by</span>
+              <select value={s.sortBy} onChange={(e) => set({ sortBy: e.target.value as SortBy })} className={input}>
+                <option value="name">Name (A–Z)</option>
+                <option value="ref">Registration number</option>
+                <option value="date">Date submitted (oldest first)</option>
+                <option value="date-desc">Date submitted (newest first)</option>
+              </select>
+            </label>
+          )}
+          {s.showPeople && (
             <div className="text-sm">
               <p className="mb-1 font-medium text-slate-700">Columns</p>
               <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2">
@@ -170,13 +182,14 @@ export default function ReportPage() {
                 </tr>
               ))}
               {!groups.length && <tr><td colSpan={4} className="py-4 text-center text-slate-500">No registrations match these settings.</td></tr>}
+              {/* Totals are a normal last row, not <tfoot>: browsers repeat a <tfoot> at the bottom of every printed page. */}
+              <tr className="border-t-2 border-slate-300 font-extrabold">
+                <td className="py-2 pr-2">Total</td>
+                <td className="px-2 py-2 text-right">{groups.reduce((t, g) => t + g.people, 0)}</td>
+                <td className="px-2 py-2 text-right">{new Set(lines.map((l) => l.reg.id)).size}</td>
+                <td className="py-2 pl-2 text-right">{money(cur, sumAmount(lines))}</td>
+              </tr>
             </tbody>
-            <tfoot><tr className="border-t-2 border-slate-300 font-extrabold">
-              <td className="py-2 pr-2">Total</td>
-              <td className="px-2 py-2 text-right">{groups.reduce((t, g) => t + g.people, 0)}</td>
-              <td className="px-2 py-2 text-right">{new Set(lines.map((l) => l.reg.id)).size}</td>
-              <td className="py-2 pl-2 text-right">{money(cur, sumAmount(lines))}</td>
-            </tr></tfoot>
           </table></div>
         </section>
 
@@ -198,14 +211,15 @@ export default function ReportPage() {
                       {shown.map((c) => <td key={c.key} className={`px-2 py-1.5 ${c.num ? "text-right whitespace-nowrap" : ""} ${c.key === "ref" ? "font-mono" : ""}`}>{c.get(l)}</td>)}
                     </tr>
                   ))}
+                  {/* Subtotal once, right after the group's last person (a <tfoot> would repeat on every printed page). */}
+                  {shown.some((c) => c.key === "amount") && (
+                    <tr className="break-inside-avoid border-t border-slate-300 font-bold">
+                      <td colSpan={shown.findIndex((c) => c.key === "amount") + 1} className="py-1.5 pr-2 text-right">Subtotal</td>
+                      <td className="px-2 py-1.5 text-right whitespace-nowrap">{money(cur, g.amount)}</td>
+                      {shown.slice(shown.findIndex((c) => c.key === "amount") + 1).map((c) => <td key={c.key} />)}
+                    </tr>
+                  )}
                 </tbody>
-                {shown.some((c) => c.key === "amount") && (
-                  <tfoot><tr className="border-t border-slate-300 font-bold">
-                    <td colSpan={shown.findIndex((c) => c.key === "amount") + 1} className="py-1.5 pr-2 text-right">Subtotal</td>
-                    <td className="px-2 py-1.5 text-right whitespace-nowrap">{money(cur, g.amount)}</td>
-                    {shown.slice(shown.findIndex((c) => c.key === "amount") + 1).map((c) => <td key={c.key} />)}
-                  </tr></tfoot>
-                )}
               </table>
             </div>
           </section>
