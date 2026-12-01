@@ -16,6 +16,19 @@ export async function POST(req: Request) {
   const { data: reg } = await db.from("registrations").select("*").eq("id", registrationId ?? "").maybeSingle<Registration>();
   if (!reg) return Response.json({ error: "Registration not found" }, { status: 404 });
 
+  // Staff mark a pair as "not a duplicate" (or undo it). Stored on both registrations so either side clears the warning.
+  if (action === "not-duplicate" || action === "duplicate-undo") {
+    const { data: other } = await db.from("registrations").select("id, event_id, dup_cleared").eq("id", body.otherId ?? "").maybeSingle<Registration>();
+    if (!other || other.event_id !== reg.event_id || other.id === reg.id) return Response.json({ error: "Registration not found" }, { status: 404 });
+    const mark = (list: string[] | null | undefined, id: string) => (action === "not-duplicate" ? [...new Set([...(list ?? []), id])] : (list ?? []).filter((x) => x !== id));
+    const [a, b] = await Promise.all([
+      db.from("registrations").update({ dup_cleared: mark(reg.dup_cleared, other.id) }).eq("id", reg.id).select("*").single(),
+      db.from("registrations").update({ dup_cleared: mark(other.dup_cleared, reg.id) }).eq("id", other.id).select("*").single(),
+    ]);
+    if (a.error || b.error) return Response.json({ error: (a.error ?? b.error)!.message }, { status: 500 });
+    return Response.json({ registrations: [a.data, b.data] });
+  }
+
   if (action === "set") {
     if (staff.role !== "admin") return Response.json({ error: "Only admins can edit registrations" }, { status: 403 });
     const { data: event } = await db.from("events").select("config").eq("id", reg.event_id).single();

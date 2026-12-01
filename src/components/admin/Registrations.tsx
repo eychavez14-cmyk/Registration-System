@@ -13,7 +13,7 @@ import { useRole } from "./AdminGate";
 import Link from "next/link";
 import { buildLines, choiceFields, choiceKey, filterLines, registrantName } from "@/lib/report";
 import { Analytics } from "./Analytics";
-import { findDuplicates, type Match } from "@/lib/duplicates";
+import { findDuplicates, type Match, type MatchKind } from "@/lib/duplicates";
 import { btn, ConfirmButton, input } from "./ui";
 
 const PAGE = 1000; // Supabase returns at most 1000 rows per request
@@ -34,11 +34,16 @@ const display = (v: unknown) => (typeof v === "boolean" ? (v ? "Yes" : "No") : v
 const checkinCount = (r: Registration) => Object.keys(r.checkin ?? {}).length;
 const checkinText = (r: Registration) => (checkinCount(r) ? `${checkinCount(r)}/${Math.max(1, r.attendees?.length ?? 0)}` : "");
 
-// List tag for a registration with possible duplicates (same receipt is the strongest sign, so it gets its own wording).
+// List tag for a registration with possible duplicates, named after the strongest reason (matches are sorted that way).
+const TAG: Record<MatchKind, [string, string]> = {
+  name: ["Same delegate", "bg-red-100 text-red-800"],
+  receipt: ["Same receipt", "bg-red-100 text-red-800"],
+  contact: ["Same contact", "bg-amber-100 text-amber-800"],
+};
 function DupTag({ matches }: { matches?: Match[] }) {
   if (!matches?.length) return null;
-  const receipt = matches[0].kind === "receipt";
-  return <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${receipt ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>⚠️ {receipt ? "Same receipt" : "Possible duplicate"}</span>;
+  const [label, style] = TAG[matches[0].kind];
+  return <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${style}`}>⚠️ {label}</span>;
 }
 
 export function Registrations({ event }: { event: EventRow }) {
@@ -68,7 +73,7 @@ export function Registrations({ event }: { event: EventRow }) {
   }, [rows, lines, q, status, dups]);
 
   const edits = (rows ?? []).filter((r) => r.pending_change).length;
-  const sameReceipt = [...dups.values()].filter((m) => m[0].kind === "receipt").length;
+  const firstKind = (k: MatchKind) => [...dups.values()].filter((m) => m[0].kind === k).length;
 
   const cur = config.fees.currency;
   const filtering = Object.values(filters).some(Boolean);
@@ -104,7 +109,8 @@ export function Registrations({ event }: { event: EventRow }) {
           {edits > 0 && <button type="button" onClick={() => setStatus("edit")} className="rounded-full border border-purple-200 bg-purple-50 px-3 py-1 text-sm font-semibold text-purple-800">✏️ {edits} edit request{edits > 1 ? "s" : ""} waiting</button>}
           {dups.size > 0 && (
             <button type="button" onClick={() => setStatus("dup")} className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-900">
-              ⚠️ {dups.size} possible duplicate{dups.size > 1 ? "s" : ""}{sameReceipt > 0 && ` (${sameReceipt} share a receipt)`}
+              ⚠️ {dups.size} possible duplicate{dups.size > 1 ? "s" : ""}
+              {(["name", "receipt"] as const).filter((k) => firstKind(k)).map((k) => ` · ${firstKind(k)} ${k === "name" ? "same delegate" : "same receipt"}`)}
             </button>
           )}
         </div>
@@ -178,7 +184,9 @@ export function Registrations({ event }: { event: EventRow }) {
           reg={open}
           event={event}
           matches={dups.get(open.id) ?? []}
+          clearedRegs={rows.filter((r) => open.dup_cleared?.includes(r.id))}
           onOpen={setOpen}
+          onUpdated={(regs) => { setRows((all) => all!.map((x) => regs.find((r) => r.id === x.id) ?? x)); setOpen(regs.find((r) => r.id === open.id) ?? open); }}
           onClose={() => setOpen(null)}
           onSaved={(r) => { setRows((all) => (r ? all!.map((x) => (x.id === r.id ? r : x)) : all!.filter((x) => x.id !== open.id))); setOpen(r); }}
         />
@@ -187,7 +195,11 @@ export function Registrations({ event }: { event: EventRow }) {
   );
 }
 
-function Detail({ reg, event, matches, onOpen, onClose, onSaved }: { reg: Registration; event: EventRow; matches: Match[]; onOpen: (r: Registration) => void; onClose: () => void; onSaved: (r: Registration | null) => void }) {
+type DetailProps = {
+  reg: Registration; event: EventRow; matches: Match[]; clearedRegs: Registration[];
+  onOpen: (r: Registration) => void; onUpdated: (regs: Registration[]) => void; onClose: () => void; onSaved: (r: Registration | null) => void;
+};
+function Detail({ reg, event, matches, clearedRegs, onOpen, onUpdated, onClose, onSaved }: DetailProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [note, setNote] = useState(reg.admin_note ?? "");
   const [receipt, setReceipt] = useState<string | null>(null);
@@ -196,8 +208,9 @@ function Detail({ reg, event, matches, onOpen, onClose, onSaved }: { reg: Regist
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [editing, setEditing] = useState(false);
-  const [confirmAnyway, setConfirmAnyway] = useState(false); // Confirm was pressed on a registration whose receipt is also used elsewhere
-  const sharedReceipt = matches.find((m) => m.kind === "receipt");
+  const [confirmAnyway, setConfirmAnyway] = useState(false); // Confirm was pressed on a registration with a strong duplicate sign
+  const strong = matches.filter((m) => m.kind !== "contact"); // same delegate name or same receipt: ask before confirming
+  const otherRegs = [...new Map(matches.flatMap((m) => m.others).map((o) => [o.id, o])).values()];
   const { config } = event;
   const isAdmin = useRole() === "admin";
   const [emailIt, setEmailIt] = useState(config.emails.enabled && !!registrantEmail(config, reg.answers));
@@ -248,6 +261,18 @@ function Detail({ reg, event, matches, onOpen, onClose, onSaved }: { reg: Regist
     setInfo(action === "approve" ? "Changes approved and applied." : "Changes rejected; the registration stays as it was.");
   }
 
+  // Mark (or undo) "not a duplicate" for this registration and another one; saved on both by the server.
+  async function setNotDuplicate(other: Registration, undo = false) {
+    setBusy(true);
+    setError("");
+    const res = await authFetch("/api/change", { method: "POST", body: JSON.stringify({ registrationId: reg.id, otherId: other.id, action: undo ? "duplicate-undo" : "not-duplicate" }) }).catch(() => null);
+    const out = res ? await res.json() : { error: "Network error" };
+    setBusy(false);
+    if (!res?.ok) return setError(out.error);
+    onUpdated(out.registrations as Registration[]);
+    setInfo(undo ? `${other.ref_code} can be flagged again as a possible duplicate.` : `Marked as not a duplicate of ${other.ref_code}.`);
+  }
+
   async function remove() {
     const db = browserDb();
     const { error } = await db.from("registrations").delete().eq("id", reg.id);
@@ -279,7 +304,7 @@ function Detail({ reg, event, matches, onOpen, onClose, onSaved }: { reg: Regist
         ) : (<>
         {info && <p role="status" className="mt-3 rounded-lg bg-green-50 p-2 text-sm text-green-800">{info}</p>}
         {matches.length > 0 && (
-          <div className={`mt-3 rounded-xl border p-3 text-sm ${sharedReceipt ? "border-red-200 bg-red-50 text-red-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
+          <div className={`mt-3 rounded-xl border p-3 text-sm ${strong.length ? "border-red-200 bg-red-50 text-red-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
             <p className="font-bold">⚠️ Possible duplicate: please check before confirming</p>
             <ul className="mt-1 space-y-1">
               {matches.map((m) => (
@@ -291,8 +316,23 @@ function Detail({ reg, event, matches, onOpen, onClose, onSaved }: { reg: Regist
                 </li>
               ))}
             </ul>
-            <p className="mt-1 text-xs opacity-80">Tap a code to open that registration. This is only a warning: it can be fine (e.g. one payment for two groups).</p>
+            <p className="mt-1 text-xs opacity-80">Tap a code to open that registration. If they are different people or registrations, mark them so the warning goes away:</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {otherRegs.map((o) => (
+                <button key={o.id} type="button" disabled={busy} onClick={() => setNotDuplicate(o)} className="rounded-md border border-current/30 bg-white px-2 py-1 text-xs font-semibold disabled:opacity-50">
+                  ✓ Not a duplicate of {o.ref_code}
+                </button>
+              ))}
+            </div>
           </div>
+        )}
+        {clearedRegs.length > 0 && (
+          <p className="mt-2 text-xs text-slate-500">
+            Marked not a duplicate of:{" "}
+            {clearedRegs.map((o, i) => (
+              <span key={o.id}>{i > 0 && ", "}<button type="button" onClick={() => onOpen(o)} className="font-mono underline">{o.ref_code}</button> (<button type="button" disabled={busy} onClick={() => setNotDuplicate(o, true)} className="underline">undo</button>)</span>
+            ))}
+          </p>
         )}
         {config.sections.map((s) => (
           <div key={s.id} className="mt-4">
@@ -415,9 +455,11 @@ function Detail({ reg, event, matches, onOpen, onClose, onSaved }: { reg: Regist
           {registrantEmail(config, reg.answers) ? `Email the registrant (${registrantEmail(config, reg.answers)}) when I confirm or reject` : "No email address on this registration"}
         </label>
         {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
-        {confirmAnyway && sharedReceipt && reg.status !== "confirmed" && (
-          <div role="alertdialog" aria-label="Receipt used on another registration" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
-            <p>This receipt is the same file as {sharedReceipt.others.map((o) => `${o.ref_code} (${o.status})`).join(", ")}. Confirm anyway?</p>
+        {confirmAnyway && strong.length > 0 && reg.status !== "confirmed" && (
+          <div role="alertdialog" aria-label="Possible duplicate" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+            <p>Possible duplicate:</p>
+            <ul className="list-disc pl-5">{strong.map((m) => <li key={m.label}>{m.label}: {m.others.map((o) => `${o.ref_code} (${o.status})`).join(", ")}</li>)}</ul>
+            <p className="mt-1 font-semibold">Confirm anyway?</p>
             <div className="mt-2 flex gap-2">
               <button type="button" disabled={busy} onClick={() => { setConfirmAnyway(false); save({ status: "confirmed", admin_note: note || null }); }} className="rounded-md bg-green-600 px-3 py-1 font-bold text-white disabled:opacity-50">Yes, confirm</button>
               <button type="button" autoFocus onClick={() => setConfirmAnyway(false)} className={btn}>Cancel</button>
@@ -426,7 +468,7 @@ function Detail({ reg, event, matches, onOpen, onClose, onSaved }: { reg: Regist
         )}
         <div className="mt-4 flex flex-wrap gap-2">
           {/* The current status's button is greyed out so it can't be sent (or emailed) twice. */}
-          <button disabled={busy || reg.status === "confirmed"} onClick={() => (sharedReceipt && !confirmAnyway ? setConfirmAnyway(true) : save({ status: "confirmed", admin_note: note || null }))} className="rounded-lg bg-green-600 px-3 py-1.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">{reg.status === "confirmed" ? "✓ Confirmed" : "Confirm"}</button>
+          <button disabled={busy || reg.status === "confirmed"} onClick={() => (strong.length && !confirmAnyway ? setConfirmAnyway(true) : save({ status: "confirmed", admin_note: note || null }))} className="rounded-lg bg-green-600 px-3 py-1.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">{reg.status === "confirmed" ? "✓ Confirmed" : "Confirm"}</button>
           <button disabled={busy || reg.status === "rejected"} onClick={() => save({ status: "rejected", admin_note: note || null })} className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">{reg.status === "rejected" ? "✓ Rejected" : "Reject"}</button>
           <button disabled={busy || reg.status === "pending"} onClick={() => save({ status: "pending", admin_note: note || null })} className={`${btn} disabled:cursor-not-allowed disabled:opacity-40`}>{reg.status === "pending" ? "✓ Pending" : "Mark pending"}</button>
           <button disabled={busy} onClick={() => save({ admin_note: note || null })} className={btn}>Save note</button>

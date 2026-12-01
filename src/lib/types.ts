@@ -88,6 +88,7 @@ export type Registration = {
   total: number;
   receipt_path: string | null;
   receipt_hash?: string | null; // SHA-256 of the receipt file (set by the server), to spot the same file on two registrations
+  dup_cleared?: string[] | null; // ids of registrations staff marked "not a duplicate" of this one (kept on both sides)
   status: Status;
   admin_note: string | null;
   created_at: string;
