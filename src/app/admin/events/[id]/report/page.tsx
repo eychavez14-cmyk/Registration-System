@@ -65,7 +65,7 @@ export default function ReportPage() {
     // Typed-in answers (names, church...) get the chosen case; choices, emails, numbers and dates stay as they are.
     const typed = (f: { type: string }) => f.type === "text" || f.type === "textarea";
     return [
-      { key: "ref", label: "Registration #", get: (l) => l.reg.ref_code },
+      { key: "ref", label: "Registration Number", get: (l) => l.reg.ref_code },
       { key: "person", label: "Name", get: (l) => fixCase(l.person, textCase) },
       { key: "category", label: "Category", get: (l) => l.category },
       { key: "qty", label: "Qty", get: (l) => String(l.qty), num: true },
