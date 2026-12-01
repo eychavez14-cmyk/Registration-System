@@ -7,7 +7,7 @@ import { browserDb } from "@/lib/supabase/browser";
 import { withDefaults } from "@/lib/defaults";
 import { money } from "@/lib/validate";
 import { downloadCsv } from "@/lib/csv";
-import { buildLines, choiceFields, choiceKey, filterLines, groupLines, sortLines, sumAmount, type Line, type SortBy } from "@/lib/report";
+import { buildLines, choiceFields, choiceKey, filterLines, fixCase, groupLines, sortLines, sumAmount, type Line, type SortBy, type TextCase } from "@/lib/report";
 import type { EventRow, Registration, Status } from "@/lib/types";
 import { loadAll } from "@/components/admin/Registrations";
 import { btn, input, Panel, Text, Toggle } from "@/components/admin/ui";
@@ -21,6 +21,7 @@ type Settings = {
   columns: string[];
   showPeople: boolean;
   sortBy: SortBy; // order of people inside each group
+  textCase: TextCase; // names and typed answers in one style
 };
 
 type Col = { key: string; label: string; get: (l: Line) => string; num?: boolean };
@@ -43,7 +44,7 @@ export default function ReportPage() {
       const defaults: Settings = {
         title: `${ev.title} — Registration Report`, notes: "", statuses: ["confirmed"], groupBy: "category", filters: {},
         columns: ["ref", "person", ...ev.config.sections.flatMap((x) => x.fields).filter((f) => /church/i.test(f.label)).map((f) => `reg:${f.id}`), "amount", "status"],
-        showPeople: true, sortBy: "date-desc",
+        showPeople: true, sortBy: "date-desc", textCase: "title",
       };
       let saved: Partial<Settings> = {};
       try { saved = JSON.parse(localStorage.getItem(storageKey(id)) ?? "{}"); } catch { /* storage blocked: use defaults */ }
@@ -57,12 +58,15 @@ export default function ReportPage() {
   }, [s, id]);
 
   const config = event?.config;
+  const textCase = s?.textCase ?? "title";
   const cols = useMemo<Col[]>(() => {
     if (!config) return [];
     const display = (v: unknown) => (typeof v === "boolean" ? (v ? "Yes" : "No") : String(v ?? ""));
+    // Typed-in answers (names, church...) get the chosen case; choices, emails, numbers and dates stay as they are.
+    const typed = (f: { type: string }) => f.type === "text" || f.type === "textarea";
     return [
       { key: "ref", label: "Registration #", get: (l) => l.reg.ref_code },
-      { key: "person", label: "Name", get: (l) => l.person },
+      { key: "person", label: "Name", get: (l) => fixCase(l.person, textCase) },
       { key: "category", label: "Category", get: (l) => l.category },
       { key: "qty", label: "Qty", get: (l) => String(l.qty), num: true },
       { key: "amount", label: "Amount paid", get: (l) => money(config.fees.currency, l.amount), num: true },
@@ -70,9 +74,9 @@ export default function ReportPage() {
       { key: "checkin", label: "Checked in", get: (l) => (l.reg.checkin?.[l.key] ? new Date(l.reg.checkin[l.key]).toLocaleString() : "") },
       { key: "submitted", label: "Submitted", get: (l) => new Date(l.reg.created_at).toLocaleDateString() },
       ...config.attendees.fields.filter((f) => f.type !== "text").map((f) => ({ key: `att:${f.id}`, label: `${f.label} (delegate)`, get: (l: Line) => display(l.personAnswers[f.id]) })),
-      ...config.sections.flatMap((x) => x.fields).map((f) => ({ key: `reg:${f.id}`, label: f.label, get: (l: Line) => display(l.reg.answers[f.id]) })),
+      ...config.sections.flatMap((x) => x.fields).map((f) => ({ key: `reg:${f.id}`, label: f.label, get: (l: Line) => (typed(f) ? fixCase(display(l.reg.answers[f.id]), textCase, true) : display(l.reg.answers[f.id])) })),
     ];
-  }, [config]);
+  }, [config, textCase]);
 
   if (error) return <p className="p-10 text-center text-sm text-red-600">{error}</p>;
   if (!event || !config || !rows || !s) return <p className="p-10 text-center text-sm text-slate-500">Loading report…</p>;
@@ -136,6 +140,16 @@ export default function ReportPage() {
                 <option value="ref">Registration number</option>
                 <option value="date">Date submitted (oldest first)</option>
                 <option value="date-desc">Date submitted (newest first)</option>
+              </select>
+            </label>
+          )}
+          {s.showPeople && (
+            <label className="block text-sm">
+              <span className="mb-1 block font-medium text-slate-700">Text case (names, church…)</span>
+              <select value={s.textCase} onChange={(e) => set({ textCase: e.target.value as TextCase })} className={input}>
+                <option value="title">Title Case (Juan Dela Cruz)</option>
+                <option value="upper">UPPERCASE (JUAN DELA CRUZ)</option>
+                <option value="asis">As typed</option>
               </select>
             </label>
           )}

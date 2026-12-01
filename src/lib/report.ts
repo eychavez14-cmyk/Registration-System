@@ -152,3 +152,18 @@ export function sortLines(lines: Line[], by: SortBy): Line[] {
   // Ties (same name, or delegates of one registration) keep their original order, so a group stays together.
   return lines.map((l, i) => [l, i] as const).sort(([a, i], [b, j]) => (cmp[by] ?? cmp["date-desc"])(a, b) || i - j).map(([l]) => l);
 }
+
+// Report text case, so names typed in CAPS, lowercase or mixed look the same. "keepCaps" keeps short words typed
+// in capitals (UPC, CFC, PK) for answers like church names; names are always fully cased (ANA REYES → Ana Reyes).
+export type TextCase = "title" | "upper" | "asis";
+const SMALL_WORDS = new Set(["and", "of", "the", "in", "at", "for", "on", "to", "sa", "ng", "de", "del", "la", "san", "sta", "sto"]);
+export function fixCase(v: string, mode: TextCase, keepCaps = false): string {
+  if (mode === "upper") return v.toUpperCase();
+  if (mode === "asis") return v;
+  return v.replace(/[\p{L}\p{M}']+/gu, (w) => {
+    if (/^(I{1,3}|IV|VI{0,3})$/i.test(w) && w === w.toUpperCase()) return w.toUpperCase(); // Roman numerals: II, III, IV
+    if (keepCaps && /^upc/i.test(w)) return w.toUpperCase(); // shortcut: church-name acronyms (UPC, UPCI, UPCWMI…); add others here if needed
+    if (keepCaps && w.length <= 3 && w === w.toUpperCase() && !SMALL_WORDS.has(w.toLowerCase())) return w;
+    return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+  });
+}

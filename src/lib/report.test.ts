@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildLines, choiceFields, choiceKey, filterLines, groupLines, isCheckedIn, overTime, sortLines, statusTotals, sumAmount } from "./report.ts";
+import { buildLines, choiceFields, choiceKey, filterLines, fixCase, groupLines, isCheckedIn, overTime, sortLines, statusTotals, sumAmount } from "./report.ts";
 import { defaultConfig } from "./defaults.ts";
 import type { Registration } from "./types.ts";
 
@@ -83,4 +83,18 @@ test("report sort: name A–Z (any case), registration number, date both ways", 
   assert.deepEqual(sortLines(lines, "ref").map((l) => l.reg.ref_code), ["REG-A", "REG-A", "REG-B", "REG-C"]);
   assert.deepEqual(sortLines(lines, "date").map((l) => l.person), ["Dan", "Carla", "Lola", "Ben"]);
   assert.deepEqual(sortLines(lines, "date-desc").map((l) => l.person), ["Lola", "Ben", "Carla", "Dan"]);
+});
+
+test("report text case: names and church names look the same however they were typed", () => {
+  assert.equal(fixCase("SERAFIN EVANGELISTA", "title"), "Serafin Evangelista");
+  assert.equal(fixCase("angela racel ferrera", "title"), "Angela Racel Ferrera");
+  assert.equal(fixCase("juan dela cruz-santos III", "title"), "Juan Dela Cruz-Santos III");
+  assert.equal(fixCase("ANA REYES", "title"), "Ana Reyes"); // names: short caps words are not kept
+  assert.equal(fixCase("UPC TAYTAY", "title", true), "UPC Taytay");
+  assert.equal(fixCase("Upc 13", "title", true), "UPC 13");
+  assert.equal(fixCase("Upcwmi Lemery AND Agoncillo", "title", true), "UPCWMI Lemery And Agoncillo");
+  assert.equal(fixCase("CFC Salinas 1", "title", true), "CFC Salinas 1");
+  assert.equal(fixCase("Ñino o'brien", "title"), "Ñino O'brien");
+  assert.equal(fixCase("Juan", "upper"), "JUAN");
+  assert.equal(fixCase("jUaN", "asis"), "jUaN");
 });
