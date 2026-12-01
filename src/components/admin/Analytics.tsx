@@ -129,7 +129,8 @@ function StatusBar({ s }: { s: ReturnType<typeof statusTotals> }) {
 function Breakdown({ config, active }: { config: EventConfig; active: Line[] }) {
   const options = useMemo(() => [{ key: "category", name: "Fee category" }, ...choiceFields(config).map((c) => ({ key: choiceKey(c), name: c.field.label + (c.scope === "att" ? " (delegate)" : "") }))], [config]);
   const [by, setBy] = useState(options[1]?.key ?? "category"); // a Section-type question is usually the most useful
-  const groups = groupLines(active, config, options.some((o) => o.key === by) ? by : "category");
+  const groupBy = options.some((o) => o.key === by) ? by : "category";
+  const groups = groupLines(active, config, groupBy);
   const totalPeople = groups.reduce((n, g) => n + g.people, 0);
   const maxPeople = Math.max(1, ...groups.map((g) => g.people));
   if (!active.length) return null;
@@ -159,6 +160,14 @@ function Breakdown({ config, active }: { config: EventConfig; active: Line[] }) 
               <div className="mt-1 h-2 rounded-full bg-slate-100" aria-hidden>
                 <div className="h-full rounded-full bg-blue-600" style={{ width: `${(g.people / maxPeople) * 100}%` }} />
               </div>
+              {/* Delegate types inside this group (e.g. Minister / Non-Minister per Section); not needed when grouping by type itself. */}
+              {groupBy !== "category" && (
+                <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-slate-700">
+                  {groupLines(g.lines, config, "category").map((c) => (
+                    <li key={c.name}><span className="text-slate-500">{c.name}</span> <b>{c.people.toLocaleString()}</b> · {money(config.fees.currency, c.amount)}</li>
+                  ))}
+                </ul>
+              )}
               <p className="mt-0.5 text-xs text-slate-500">
                 {plural(g.registrations, "registration")}
                 {cPeople > 0 && ` · ${inPeople}/${cPeople} confirmed checked in`}
