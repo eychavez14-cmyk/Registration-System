@@ -7,6 +7,7 @@ import { browserDb } from "@/lib/supabase/browser";
 import { defaultConfig } from "@/lib/defaults";
 import { useCanSeeEvent, useRole } from "@/components/admin/AdminGate";
 import type { EventRow } from "@/lib/types";
+import { StorageCard } from "@/components/admin/StorageCard";
 
 const suffix = () => Math.random().toString(36).slice(2, 6);
 
@@ -76,6 +77,7 @@ export default function AdminHome() {
           ))}
         </ul>
       )}
+      {isAdmin && <StorageCard />}
     </main>
   );
 }
