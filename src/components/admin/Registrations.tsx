@@ -11,7 +11,7 @@ import { STATUS_STYLE } from "@/components/StatusLookup";
 import { registrantEmail } from "@/lib/email";
 import { useRole } from "./AdminGate";
 import Link from "next/link";
-import { buildLines, choiceFields, choiceKey, filterLines, registrantName } from "@/lib/report";
+import { buildLines, choiceFields, choiceKey, filterLines } from "@/lib/report";
 import { Analytics } from "./Analytics";
 import { findDuplicates, type Match, type MatchKind } from "@/lib/duplicates";
 import { btn, ConfirmButton, input } from "./ui";
@@ -146,7 +146,6 @@ export function Registrations({ event }: { event: EventRow }) {
                 <DupTag matches={dups.get(r.id)} />
                 <span className="ml-auto font-semibold">{money(cur, Number(r.total))}</span>
               </div>
-              <p className="mt-1 break-words font-medium">{registrantName(config, r.answers)}</p>
               <p className="mt-0.5 text-xs text-slate-500">
                 {new Date(r.created_at).toLocaleString()} · {r.receipt_path ? "📎 Receipt" : "No receipt"}
                 {checkinCount(r) > 0 && <span className="font-semibold text-green-700"> · ✓ Checked in {checkinText(r)}</span>}
@@ -160,14 +159,13 @@ export function Registrations({ event }: { event: EventRow }) {
       <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white lg:block">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-            <tr><th className="p-3">Submitted</th><th className="p-3">Reference</th><th className="p-3">Name</th><th className="p-3 text-right">Total</th><th className="p-3">Receipt</th><th className="p-3">Check-in</th><th className="p-3">Status</th></tr>
+            <tr><th className="p-3">Submitted</th><th className="p-3">Reference</th><th className="p-3 text-right">Total</th><th className="p-3">Receipt</th><th className="p-3">Check-in</th><th className="p-3">Status</th></tr>
           </thead>
           <tbody>
             {filtered.map((r) => (
               <tr key={r.id} onClick={() => setOpen(r)} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50">
                 <td className="p-3 whitespace-nowrap text-slate-500">{new Date(r.created_at).toLocaleString()}</td>
-                <td className="p-3 font-mono"><button className="hover:underline">{r.ref_code}</button></td>
-                <td className="p-3">{registrantName(config, r.answers)}{dups.has(r.id) && <span className="ml-2 inline-block"><DupTag matches={dups.get(r.id)} /></span>}</td>
+                <td className="p-3"><button className="font-mono hover:underline">{r.ref_code}</button>{dups.has(r.id) && <span className="ml-2 inline-block"><DupTag matches={dups.get(r.id)} /></span>}</td>
                 <td className="p-3 text-right">{money(cur, Number(r.total))}</td>
                 <td className="p-3">{r.receipt_path ? "📎" : "—"}</td>
                 <td className={`p-3 whitespace-nowrap ${checkinCount(r) ? "font-semibold text-green-700" : "text-slate-400"}`}>{checkinCount(r) ? `✓ ${checkinText(r)}` : "—"}</td>
@@ -177,7 +175,7 @@ export function Registrations({ event }: { event: EventRow }) {
                 </td>
               </tr>
             ))}
-            {!filtered.length && <tr><td colSpan={7} className="p-6 text-center text-slate-500">No registrations{rows.length ? " match" : " yet"}.</td></tr>}
+            {!filtered.length && <tr><td colSpan={6} className="p-6 text-center text-slate-500">No registrations{rows.length ? " match" : " yet"}.</td></tr>}
           </tbody>
         </table>
       </div>
