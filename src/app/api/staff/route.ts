@@ -6,6 +6,8 @@ import { displayLogin, toLoginEmail, validLogin, type Role } from "@/lib/staff";
 const ROLES: Role[] = ["admin", "moderator"];
 const deny = () => Response.json({ error: "Only admins can manage users" }, { status: 403 });
 const bad = (error: string) => Response.json({ error }, { status: 400 });
+// The events a moderator may open: a list of event ids (null if the value isn't one).
+const eventList = (v: unknown) => (Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x)) ? [...new Set(v as string[])] : null);
 
 async function adminCount() {
   const { count } = await serviceDb().from("admins").select("user_id", { count: "exact", head: true }).eq("role", "admin");
@@ -20,7 +22,7 @@ export async function GET(req: Request) {
   const byId = new Map(users.users.map((u) => [u.id, u]));
   const list = (rows ?? []).map((r) => {
     const u = byId.get(r.user_id);
-    return { id: r.user_id, login: displayLogin(u?.email ?? "?"), role: (r.role ?? "admin") as Role, lastSignIn: u?.last_sign_in_at ?? null, me: r.user_id === me.id };
+    return { id: r.user_id, login: displayLogin(u?.email ?? "?"), role: (r.role ?? "admin") as Role, eventIds: (r.event_ids ?? []) as string[], lastSignIn: u?.last_sign_in_at ?? null, me: r.user_id === me.id };
   });
   return Response.json({ users: list.sort((a, b) => a.role.localeCompare(b.role) || a.login.localeCompare(b.login)) });
 }
@@ -28,7 +30,9 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const me = await getStaff(req);
   if (me?.role !== "admin") return deny();
-  const { login, password, role } = await req.json().catch(() => ({}));
+  const { login, password, role, eventIds = [] } = await req.json().catch(() => ({}));
+  const event_ids = eventList(eventIds);
+  if (!event_ids) return bad("Choose the events from the list");
   if (typeof login !== "string" || !validLogin(login.trim())) return bad("Username must be 3–30 letters, numbers, dots, dashes or underscores (or a valid email)");
   if (typeof password !== "string" || password.length < 8) return bad("Password must be at least 8 characters");
   if (!ROLES.includes(role)) return bad("Choose a role");
@@ -36,7 +40,7 @@ export async function POST(req: Request) {
   const db = serviceDb();
   const { data, error } = await db.auth.admin.createUser({ email: toLoginEmail(login), password, email_confirm: true });
   if (error) return bad(error.code === "email_exists" ? "That username or email is already taken" : error.message);
-  const { error: e2 } = await db.from("admins").insert({ user_id: data.user.id, role });
+  const { error: e2 } = await db.from("admins").insert({ user_id: data.user.id, role, event_ids });
   if (e2) {
     await db.auth.admin.deleteUser(data.user.id); // don't leave a login without a role
     return bad(e2.message);
@@ -47,13 +51,19 @@ export async function POST(req: Request) {
 export async function PATCH(req: Request) {
   const me = await getStaff(req);
   if (me?.role !== "admin") return deny();
-  const { id, role, password } = await req.json().catch(() => ({}));
+  const { id, role, password, eventIds } = await req.json().catch(() => ({}));
   if (typeof id !== "string") return bad("Missing user");
   const db = serviceDb();
   if (role !== undefined) {
     if (!ROLES.includes(role)) return bad("Choose a role");
     if (id === me.id && role !== "admin") return bad("You can't remove your own admin role");
     const { error } = await db.from("admins").update({ role }).eq("user_id", id);
+    if (error) return bad(error.message);
+  }
+  if (eventIds !== undefined) {
+    const event_ids = eventList(eventIds);
+    if (!event_ids) return bad("Choose the events from the list");
+    const { error } = await db.from("admins").update({ event_ids }).eq("user_id", id);
     if (error) return bad(error.message);
   }
   if (password !== undefined) {

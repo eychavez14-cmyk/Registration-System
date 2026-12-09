@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { browserDb } from "@/lib/supabase/browser";
 import { defaultConfig } from "@/lib/defaults";
-import { useRole } from "@/components/admin/AdminGate";
+import { useCanSeeEvent, useRole } from "@/components/admin/AdminGate";
 import type { EventRow } from "@/lib/types";
 
 const suffix = () => Math.random().toString(36).slice(2, 6);
@@ -15,7 +15,9 @@ type Row = Pick<EventRow, "id" | "slug" | "title" | "is_published" | "is_open" |
 export default function AdminHome() {
   const router = useRouter();
   const isAdmin = useRole() === "admin";
-  const [events, setEvents] = useState<Row[] | null>(null);
+  const canSee = useCanSeeEvent();
+  const [all, setEvents] = useState<Row[] | null>(null);
+  const events = all && all.filter((e) => canSee(e.id)); // moderators: only the events an admin gave them
   const [error, setError] = useState("");
   const [newTitle, setNewTitle] = useState("");
 
@@ -56,7 +58,7 @@ export default function AdminHome() {
       {!events ? (
         <p className="mt-6 text-sm text-slate-500">Loading…</p>
       ) : events.length === 0 ? (
-        <p className="mt-6 text-sm text-slate-500">No events yet. Create one to get started.</p>
+        <p className="mt-6 text-sm text-slate-500">{isAdmin ? "No events yet. Create one to get started." : "You don't have access to any events yet. Ask an admin to give you access."}</p>
       ) : (
         <ul className="mt-6 divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white">
           {events.map((e) => (

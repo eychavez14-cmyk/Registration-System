@@ -9,19 +9,22 @@ import { displayLogin, type Role } from "@/lib/staff";
 const RoleContext = createContext<Role>("moderator");
 // The signed-in staff member's role, for showing/hiding admin-only UI.
 export const useRole = () => useContext(RoleContext);
+// Events the signed-in moderator may open (null = all, for admins). The database enforces the same rule.
+const EventsContext = createContext<string[] | null>([]);
+export const useCanSeeEvent = () => { const ids = useContext(EventsContext); return (id: string) => ids === null || ids.includes(id); };
 
 // Client-side gate for UX only; the real protection is row-level security (is_admin / is_staff) in the database.
 function Guard({ children }: { children: ReactNode }) {
   const router = useRouter();
   const path = usePathname();
-  const [state, setState] = useState<"loading" | "denied" | { role: Role; login: string }>("loading");
+  const [state, setState] = useState<"loading" | "denied" | { role: Role; login: string; eventIds: string[] }>("loading");
 
   useEffect(() => {
     const db = browserDb();
     db.auth.getUser().then(async ({ data }) => {
       if (!data.user) return router.replace("/admin/login");
       const { data: row } = await db.from("admins").select("*").maybeSingle();
-      setState(row ? { role: row.role ?? "admin", login: displayLogin(data.user.email ?? "") } : "denied");
+      setState(row ? { role: row.role ?? "admin", login: displayLogin(data.user.email ?? ""), eventIds: row.event_ids ?? [] } : "denied");
     });
   }, [router]);
 
@@ -42,7 +45,7 @@ function Guard({ children }: { children: ReactNode }) {
     <Link href={href} className={`text-sm ${path === href ? "font-semibold text-slate-900" : "text-slate-500 hover:text-slate-900"}`}>{label}</Link>
   );
   return (
-    <RoleContext.Provider value={state.role}>
+    <RoleContext.Provider value={state.role}><EventsContext.Provider value={state.role === "admin" ? null : state.eventIds}>
       <div className="min-h-full flex flex-col">
         <header className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-200 bg-white px-4 sm:px-6 py-3 print:hidden">
           <Link href="/admin" className="font-extrabold tracking-tight">Registration Admin</Link>
@@ -55,7 +58,7 @@ function Guard({ children }: { children: ReactNode }) {
         </header>
         {children}
       </div>
-    </RoleContext.Provider>
+    </EventsContext.Provider></RoleContext.Provider>
   );
 }
 

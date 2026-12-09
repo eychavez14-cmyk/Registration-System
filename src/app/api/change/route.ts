@@ -1,5 +1,5 @@
 import { serviceDb } from "@/lib/supabase/server";
-import { getStaff } from "@/lib/staffServer";
+import { canSeeEvent, getStaff } from "@/lib/staffServer";
 import { withDefaults } from "@/lib/defaults";
 import { adminConfig, makeRefCode, validateSubmission } from "@/lib/validate";
 import type { EventRow, Registration } from "@/lib/types";
@@ -42,7 +42,7 @@ export async function POST(req: Request) {
   }
 
   const { data: reg } = await db.from("registrations").select("*").eq("id", registrationId ?? "").maybeSingle<Registration>();
-  if (!reg) return Response.json({ error: "Registration not found" }, { status: 404 });
+  if (!reg || !canSeeEvent(staff, reg.event_id)) return Response.json({ error: "Registration not found" }, { status: 404 });
 
   // Staff mark a pair as "not a duplicate" (or undo it). Stored on both registrations so either side clears the warning.
   if (action === "not-duplicate" || action === "duplicate-undo") {

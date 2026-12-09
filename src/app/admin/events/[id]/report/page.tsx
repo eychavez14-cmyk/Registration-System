@@ -11,6 +11,7 @@ import { buildLines, choiceFields, choiceKey, filterLines, fixCase, groupLines, 
 import type { EventRow, Registration, Status } from "@/lib/types";
 import { loadAll } from "@/components/admin/Registrations";
 import { btn, input, Panel, Text, Toggle } from "@/components/admin/ui";
+import { useCanSeeEvent } from "@/components/admin/AdminGate";
 
 type Settings = {
   title: string;
@@ -35,6 +36,7 @@ export default function ReportPage() {
   const [rows, setRows] = useState<Registration[] | null>(null);
   const [s, setS] = useState<Settings | null>(null);
   const [error, setError] = useState("");
+  const allowed = useCanSeeEvent()(id);
 
   useEffect(() => {
     browserDb().from("events").select("*").eq("id", id).maybeSingle<EventRow>().then(({ data }) => {
@@ -78,6 +80,7 @@ export default function ReportPage() {
     ];
   }, [config, textCase]);
 
+  if (!allowed) return <p className="p-10 text-center text-sm text-slate-500">You don&apos;t have access to this event.</p>;
   if (error) return <p className="p-10 text-center text-sm text-red-600">{error}</p>;
   if (!event || !config || !rows || !s) return <p className="p-10 text-center text-sm text-slate-500">Loading report…</p>;
 

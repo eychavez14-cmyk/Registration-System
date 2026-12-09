@@ -1,23 +1,45 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { authFetch } from "@/lib/supabase/browser";
+import { authFetch, browserDb } from "@/lib/supabase/browser";
 import { useRole } from "@/components/admin/AdminGate";
 import { btn, ConfirmButton, input, Panel } from "@/components/admin/ui";
 import type { Role } from "@/lib/staff";
 
-type User = { id: string; login: string; role: Role; lastSignIn: string | null; me: boolean };
+type User = { id: string; login: string; role: Role; eventIds: string[]; lastSignIn: string | null; me: boolean };
+type Ev = { id: string; title: string };
+
+// Which events a moderator may open (they see nothing else, not even in the events list).
+function EventPicker({ events, value, onChange, disabled }: { events: Ev[]; value: string[]; onChange: (ids: string[]) => void; disabled?: boolean }) {
+  return (
+    <fieldset className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+      <legend className="px-1 font-medium text-slate-700">Events this moderator can open</legend>
+      {events.length === 0 && <p className="text-xs text-slate-500">No events yet.</p>}
+      <div className="grid gap-1 sm:grid-cols-2">
+        {events.map((e) => (
+          <label key={e.id} className="flex items-center gap-2">
+            <input type="checkbox" disabled={disabled} checked={value.includes(e.id)} className="h-4 w-4 accent-blue-600"
+              onChange={(x) => onChange(x.target.checked ? [...value, e.id] : value.filter((id) => id !== e.id))} />
+            {e.title}
+          </label>
+        ))}
+      </div>
+      {value.length === 0 && events.length > 0 && <p className="mt-1 text-xs font-semibold text-amber-700">No events ticked: this moderator can&apos;t see any registrations.</p>}
+    </fieldset>
+  );
+}
 
 const ROLE_HELP: Record<Role, string> = {
   admin: "Full access: events, design, forms, emails, registrations and users.",
-  moderator: "Can view registrations and receipts, confirm or reject them, add notes and export. Can't edit events or delete anything.",
+  moderator: "Only the events you tick: can view registrations and receipts, confirm or reject them, add notes and export. Can't edit events or delete anything.",
 };
 
 export default function UsersPage() {
   const role = useRole();
   const [users, setUsers] = useState<User[] | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [form, setForm] = useState({ login: "", password: "", role: "moderator" as Role });
+  const [form, setForm] = useState({ login: "", password: "", role: "moderator" as Role, eventIds: [] as string[] });
+  const [events, setEvents] = useState<Ev[]>([]);
   const [busy, setBusy] = useState(false);
   const [resetFor, setResetFor] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState("");
@@ -30,6 +52,9 @@ export default function UsersPage() {
 
   const load = useCallback(() => call("GET").then((r) => (r.ok ? setUsers(r.out.users) : setMsg({ ok: false, text: r.error }))), [call]);
   useEffect(() => { if (role === "admin") load(); }, [role, load]);
+  useEffect(() => {
+    if (role === "admin") browserDb().from("events").select("id, title").order("created_at", { ascending: false }).then(({ data }) => setEvents(data ?? []));
+  }, [role]);
 
   if (role !== "admin") return <p className="p-10 text-center text-sm text-slate-500">Only admins can manage users.</p>;
 
@@ -51,7 +76,7 @@ export default function UsersPage() {
       <Panel title="Add a user">
         <form className="space-y-3" onSubmit={async (e) => {
           e.preventDefault();
-          if (await run("POST", form, `${form.login} can now sign in as ${form.role === "admin" ? "an admin" : "a moderator"}.`)) setForm({ login: "", password: "", role: "moderator" });
+          if (await run("POST", form, `${form.login} can now sign in as ${form.role === "admin" ? "an admin" : "a moderator"}.`)) setForm({ login: "", password: "", role: "moderator", eventIds: [] });
         }}>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block text-sm">
@@ -72,6 +97,7 @@ export default function UsersPage() {
               </label>
             ))}
           </fieldset>
+          {form.role === "moderator" && <EventPicker events={events} value={form.eventIds} onChange={(eventIds) => setForm({ ...form, eventIds })} />}
           <button disabled={busy} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">{busy ? "Saving…" : "Create user"}</button>
           <p className="text-xs text-slate-500">Share the username and password with them privately. They sign in at /admin.</p>
         </form>
@@ -96,6 +122,10 @@ export default function UsersPage() {
                   <button type="button" className={btn} onClick={() => { setResetFor(resetFor === u.id ? null : u.id); setNewPassword(""); }}>Reset password</button>
                   {!u.me && <ConfirmButton label="Remove" question={`Remove ${u.login}? They won't be able to sign in anymore.`} confirmLabel="Yes, remove" onConfirm={() => run("DELETE", { id: u.id }, `${u.login} was removed.`)} />}
                 </div>
+                {u.role === "moderator" && (
+                  <EventPicker events={events} value={u.eventIds} disabled={busy}
+                    onChange={(eventIds) => run("PATCH", { id: u.id, eventIds }, `Saved: ${u.login} can open ${eventIds.length} event${eventIds.length === 1 ? "" : "s"}.`)} />
+                )}
                 {resetFor === u.id && (
                   <form className="flex flex-wrap gap-2" onSubmit={async (e) => {
                     e.preventDefault();

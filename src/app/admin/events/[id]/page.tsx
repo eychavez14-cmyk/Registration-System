@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { authFetch, browserDb } from "@/lib/supabase/browser";
 import { withDefaults } from "@/lib/defaults";
-import { useRole } from "@/components/admin/AdminGate";
+import { useCanSeeEvent, useRole } from "@/components/admin/AdminGate";
 import type { EventConfig, EventRow, Field } from "@/lib/types";
 import { EventShell } from "@/components/EventShell";
 import { RegistrationForm } from "@/components/RegistrationForm";
@@ -33,6 +33,7 @@ export default function EventEditor() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const isAdmin = useRole() === "admin";
+  const allowed = useCanSeeEvent()(id);
   const [saved, setSaved] = useState<EventRow | null>(null);
   const [draft, setDraft] = useState<EventRow | null>(null);
   const [tab, setTab] = useState<Tab>("registrations");
@@ -65,6 +66,7 @@ export default function EventEditor() {
     return () => clearTimeout(t);
   }, [msg]);
 
+  if (!allowed) return <p className="p-10 text-center text-sm text-slate-500">You don&apos;t have access to this event. Ask an admin to give you access. <Link href="/admin" className="underline">All events</Link></p>;
   if (!draft || !saved) return <p className="p-10 text-center text-sm text-slate-500">Loading…</p>;
 
   const setConfig = (config: EventConfig) => setDraft({ ...draft, config });
