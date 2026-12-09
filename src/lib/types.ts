@@ -21,7 +21,7 @@ export type Section = { id: string; title: string; description?: string; fields:
 export type EmailText = { subject: string; heading: string; message: string; freeMessage?: string }; // freeMessage: used instead of message when the total is ₱0 (received email only)
 
 // description: small text under the name on the form. priceRules: special prices by answer (first match wins).
-export type FeeItem = { id: string; label: string; price: number; description?: string; priceRules?: { when: Condition; price: number }[] };
+export type FeeItem = { id: string; label: string; price: number; description?: string; priceRules?: { when: Condition; price: number }[]; capacity?: number }; // capacity: available slots (unset = unlimited)
 
 export type EventConfig = {
   header: { subtitle: string; venue: string };

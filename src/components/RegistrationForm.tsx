@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { Answers, Attendee, EventRow, Field } from "@/lib/types";
 import { attendeeSlots, money, validateSubmission } from "@/lib/validate";
@@ -142,7 +142,14 @@ export function RegistrationForm({ event, preview, sampleDone }: Props) {
   const live = tried ? check().errors : null;
   const errors = live ? Object.fromEntries(Object.entries(rawErrors).filter(([k]) => k in live)) : rawErrors;
   const formMessage = message === FIX && !Object.keys(errors).length ? "" : message;
-  const setQ = (id: string, n: number) => setQty((q) => ({ ...q, [id]: Math.max(0, Math.min(500, Math.floor(n) || 0)) }));
+  // Live slots left per category (null = no limit); the server checks again on submit. Not loaded in the admin preview.
+  const [left, setLeft] = useState<Record<string, number | null>>({});
+  useEffect(() => {
+    if (preview || !feeCfg.items.some((i) => i.capacity != null)) return;
+    fetch(`/api/seats?slug=${encodeURIComponent(event.slug)}`).then((r) => r.json()).then((d) => d.left && setLeft(d.left), () => {});
+  }, [preview, event.slug, feeCfg.items]);
+  const leftOf = (id: string) => left[id] ?? null;
+  const setQ = (id: string, n: number) => setQty((q) => ({ ...q, [id]: Math.max(0, Math.min(500, leftOf(id) ?? 500, Math.floor(n) || 0)) }));
   // The QR lives on another domain (Supabase), where a plain download link just opens it, so fetch it as a file first.
   const downloadPaymentQr = async () => {
     try {
@@ -264,6 +271,7 @@ export function RegistrationForm({ event, preview, sampleDone }: Props) {
       const res = await fetch("/api/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slug: event.slug, answers, fees: qty, attendees, receiptPath }) });
       const out = await res.json();
       if (!res.ok) {
+        if (out.left) setLeft(out.left); // slots ran out meanwhile: show the new counts
         setErrors(out.errors ?? {});
         throw new Error(out.error);
       }
@@ -293,8 +301,11 @@ export function RegistrationForm({ event, preview, sampleDone }: Props) {
           <Card title={feeCfg.title}>
             {/* Rows instead of a table: on narrow phones the stepper wraps under the name rather than scrolling sideways. */}
             <ul className="divide-y divide-slate-100 text-sm">
-              {feeCfg.items.map((i) => (
-                <li key={i.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+              {feeCfg.items.map((i) => {
+                const l = leftOf(i.id);
+                const soldOut = l === 0 && !(qty[i.id] > 0);
+                return (
+                <li key={i.id} className={`flex flex-wrap items-center gap-x-4 gap-y-2 py-3 ${soldOut ? "opacity-60" : ""}`}>
                   <div className="min-w-0 flex-1 basis-40">
                     <p className="font-semibold">{i.label}</p>
                     {i.description?.trim() && <p className="mt-0.5 whitespace-pre-line text-xs text-slate-500">{i.description}</p>}
@@ -302,17 +313,21 @@ export function RegistrationForm({ event, preview, sampleDone }: Props) {
                       {price(i) !== i.price && <s className="mr-1.5 text-slate-400">{money(feeCfg.currency, i.price)}</s>}
                       {price(i) === 0 && i.price > 0 ? <b className="text-green-700">FREE</b> : <>{money(feeCfg.currency, price(i))} each</>}
                     </p>
+                    {soldOut ? <p className="mt-1 inline-block rounded-full bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">SOLD OUT</p>
+                      : l != null ? <p className="mt-0.5 text-xs font-semibold text-amber-700">{l} slot{l === 1 ? "" : "s"} left</p>
+                      : preview && i.capacity != null && <p className="mt-0.5 text-xs font-semibold text-amber-700">{i.capacity} slots (shows how many are left)</p>}
                   </div>
                   <div className="ml-auto flex items-center gap-3">
                     <div className="flex items-center rounded-lg border border-slate-300">
                       <button type="button" aria-label={`Fewer ${i.label}`} onClick={() => setQ(i.id, (qty[i.id] ?? 0) - 1)} className="px-3.5 py-2 text-lg leading-none text-slate-500 hover:text-slate-900">−</button>
-                      <input aria-label={`${i.label} quantity`} inputMode="numeric" value={qty[i.id] ?? 0} onChange={(e) => setQ(i.id, Number(e.target.value))} className="w-10 text-center outline-none" />
-                      <button type="button" aria-label={`More ${i.label}`} onClick={() => setQ(i.id, (qty[i.id] ?? 0) + 1)} className="px-3.5 py-2 text-lg leading-none text-slate-500 hover:text-slate-900">+</button>
+                      <input aria-label={`${i.label} quantity`} inputMode="numeric" value={qty[i.id] ?? 0} disabled={soldOut} onChange={(e) => setQ(i.id, Number(e.target.value))} className="w-10 bg-transparent text-center outline-none" />
+                      <button type="button" aria-label={`More ${i.label}`} disabled={l != null && (qty[i.id] ?? 0) >= l} onClick={() => setQ(i.id, (qty[i.id] ?? 0) + 1)} className="px-3.5 py-2 text-lg leading-none text-slate-500 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-30">+</button>
                     </div>
                     <span className="w-24 text-right font-semibold">{money(feeCfg.currency, (qty[i.id] ?? 0) * price(i))}</span>
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
             {errors.fees && <p className="field-error mt-2 text-xs text-red-600">{errors.fees}</p>}
           </Card>

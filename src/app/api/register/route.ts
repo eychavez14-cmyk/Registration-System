@@ -4,6 +4,7 @@ import type { EventRow } from "@/lib/types";
 import { withDefaults } from "@/lib/defaults";
 import { notifyRegistrant } from "@/lib/mailer";
 import { checkReceipt, receiptHash } from "@/lib/receipts";
+import { fetchSeatsLeft, overCapacity } from "@/lib/seats";
 
 // shortcut: no rate limiting or captcha; add Vercel Firewall rules or Turnstile if spam shows up.
 export async function POST(req: Request) {
@@ -18,6 +19,15 @@ export async function POST(req: Request) {
   const config = withDefaults(event.config);
   const v = validateSubmission(config, body.answers, body.fees, body.attendees);
   if (Object.keys(v.errors).length) return Response.json({ error: "Please fix the highlighted fields", errors: v.errors }, { status: 400 });
+
+  // Limited slots: refuse what no longer fits (the form shows "slots left", but someone may have taken them meanwhile).
+  const items = config.fees.items;
+  const limited = items.some((i) => i.capacity != null);
+  if (limited) {
+    const left = await fetchSeatsLeft(db, event.id, items);
+    const full = overCapacity(items, v.fees, left);
+    if (full) return Response.json({ error: full, left }, { status: 409 });
+  }
 
   let receipt: string | null = null;
   const needsProof = config.payment.enabled && config.payment.requireProof && v.total > 0;
@@ -34,10 +44,20 @@ export async function POST(req: Request) {
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const ref_code = makeRefCode();
-    const { error } = await db.from("registrations").insert({
+    const { data: saved, error } = await db.from("registrations").insert({
       event_id: event.id, ref_code, answers: v.answers, fees: v.fees, attendees: v.attendees, total: v.total, receipt_path: receipt, receipt_hash,
-    });
+    }).select("id").single();
     if (!error) {
+      // Re-check after saving: if two people took the last slots at the same moment, undo this one so nothing is overbooked
+      // (in a tie both are undone and can simply try again).
+      if (limited) {
+        const left = await fetchSeatsLeft(db, event.id, items, ref_code);
+        const full = overCapacity(items, v.fees, left);
+        if (full) {
+          await db.from("registrations").delete().eq("id", saved.id);
+          return Response.json({ error: full, left }, { status: 409 });
+        }
+      }
       // Attach the uploaded receipt so the registrant has a copy.
       const attachments = [];
       if (receipt && file) attachments.push({ filename: `receipt-${ref_code}.${receipt.split(".").pop()}`, content: Buffer.from(await file.arrayBuffer()), contentType: file.type });

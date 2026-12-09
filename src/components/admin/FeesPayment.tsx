@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { EventConfig, FeeItem } from "@/lib/types";
 import { uploadAsset } from "@/lib/upload";
 import { newId } from "@/lib/defaults";
 import { btn, btnDanger, move, Panel, Text, Toggle } from "./ui";
 import { ConditionEditor, FieldsEditor } from "./FormBuilder";
 import { ruleSources } from "@/lib/rules";
+import { seatsTaken } from "@/lib/seats";
+import { loadAll } from "./Registrations";
 
 export function FeesPayment({ eventId, config, onChange }: { eventId: string; config: EventConfig; onChange: (c: EventConfig) => void }) {
   const [uploading, setUploading] = useState(false);
@@ -17,6 +19,9 @@ export function FeesPayment({ eventId, config, onChange }: { eventId: string; co
   const setPayment = (patch: Partial<EventConfig["payment"]>) => onChange({ ...config, payment: { ...payment, ...patch } });
   const setItem = (i: number, patch: Partial<FeeItem>) => setFees({ items: fees.items.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
   const sources = ruleSources(config.sections.flatMap((s) => s.fields)); // questions a special price / delegate question can depend on
+  // Slots already taken per category (pending + confirmed), shown next to "Available slots".
+  const [taken, setTaken] = useState<Record<string, number> | null>(null);
+  useEffect(() => { loadAll(eventId).then((rows) => setTaken(seatsTaken(rows)), () => setTaken(null)); }, [eventId]);
 
   return (
     <div className="space-y-4">
@@ -26,9 +31,18 @@ export function FeesPayment({ eventId, config, onChange }: { eventId: string; co
           <div key={item.id} className="flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
             <div className="min-w-40 flex-1"><Text label="Category" value={item.label} onChange={(label) => setItem(i, { label })} /></div>
             <div className="w-28"><Text label="Price" type="number" value={item.price} onChange={(v) => setItem(i, { price: Math.max(0, Number(v) || 0) })} /></div>
+            <div className="w-32"><Text label="Available slots" type="number" placeholder="Unlimited" value={item.capacity ?? ""}
+              onChange={(v) => setItem(i, { capacity: v.trim() === "" ? undefined : Math.max(0, Math.floor(Number(v)) || 0) })} /></div>
             <button type="button" className={btn} aria-label="Move up" onClick={() => setFees({ items: move(fees.items, i, -1) })}>↑</button>
             <button type="button" className={btn} aria-label="Move down" onClick={() => setFees({ items: move(fees.items, i, 1) })}>↓</button>
             <button type="button" className={btnDanger} onClick={() => setFees({ items: fees.items.filter((_, j) => j !== i) })}>Remove</button>
+            {taken && (
+              <p className="w-full text-xs text-slate-500">
+                {taken[item.id] ?? 0} taken (pending + confirmed)
+                {item.capacity != null && (taken[item.id] ?? 0) >= item.capacity ? <b className="text-red-700"> · SOLD OUT</b> : item.capacity != null && ` · ${item.capacity - (taken[item.id] ?? 0)} left`}
+                {item.capacity == null && " · no limit (leave Available slots empty)"}
+              </p>
+            )}
             <div className="w-full"><Text label="Description (optional, shown under the category name)" value={item.description ?? ""} onChange={(description) => setItem(i, { description })} /></div>
             <div className="w-full space-y-2">
               <p className="text-sm font-medium text-slate-700">Special prices <span className="font-normal text-slate-500">(e.g. Section 1 → 0 makes <b>this category</b> free for them; other categories keep their own prices)</span></p>
